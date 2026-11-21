@@ -28,6 +28,10 @@ type Mod struct {
 	Slug string
 	// Name is its display name.
 	Name string
+	// Module is the repository path of the Modlock library.
+	Module string
+	// Version is the Modlock library version for languages that fetch it.
+	Version string
 	// Extensions are the editor extensions its editor offers.
 	Extensions []string
 }
@@ -67,6 +71,8 @@ func Files(mod Mod) (map[string]string, error) {
 			"pyrightconfig.json": pythonConfig,
 			".gitignore":         ignored,
 		}
+	case wasm.Manifest_LANGUAGE_RUST:
+		files = rustFiles(mod)
 	default:
 		return nil, errors.Errorf("modlock cannot create %s mods yet", mod.Language)
 	}

@@ -35,6 +35,8 @@ func LanguageExtension(language wasm.Manifest_Language) string {
 		return "johnnymorganz.luau-lsp"
 	case wasm.Manifest_LANGUAGE_GO:
 		return "golang.go"
+	case wasm.Manifest_LANGUAGE_RUST:
+		return "rust-lang.rust-analyzer"
 	default:
 		return ""
 	}
@@ -66,13 +68,28 @@ func New(ctx context.Context, dir, name string, language wasm.Manifest_Language,
 		}
 	}
 
+	// A Rust project builds with Cargo, which fetches its library on the
+	// first build.
+	if language == wasm.Manifest_LANGUAGE_RUST {
+		if _, err := exec.LookPath("cargo"); err != nil {
+			return nil, errors.New(rustMissing)
+		}
+	}
+
 	// Choose its first files, offering the Modlock extension and the
 	// language's own.
 	extensions := []string{Extension}
 	if id := LanguageExtension(language); id != "" {
 		extensions = append(extensions, id)
 	}
-	files, err := starter.Files(starter.Mod{Language: language, Slug: slug, Name: name, Extensions: extensions})
+	files, err := starter.Files(starter.Mod{
+		Language:   language,
+		Slug:       slug,
+		Name:       name,
+		Module:     Module,
+		Version:    version,
+		Extensions: extensions,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +134,8 @@ func (p *Project) installLibrary(ctx context.Context, version string, output io.
 			return err
 		}
 		return installDeclarations(library, p.Dir)
+	case wasm.Manifest_LANGUAGE_RUST:
+		return nil
 	}
 
 	// Let Go fetch it and record what it needs.

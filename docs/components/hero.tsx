@@ -18,8 +18,8 @@ export function Hero({ children }: { children?: ReactNode }) {
             Custom game modes for Deadlock
           </h1>
           <p className="home-lead">
-            Write a mod in TypeScript, JavaScript, Luau, Python or Go. The game
-            server runs it in a WASM sandbox, and <code>modlock dev</code>{' '}
+            Write a mod in TypeScript, JavaScript, Luau, Python, Go or Rust. The
+            game server runs it in a WASM sandbox, and <code>modlock dev</code>{' '}
             rebuilds and reloads on every save.
           </p>
           <div className="home-actions">
