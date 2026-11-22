@@ -91,7 +91,10 @@ returns a list of spans, so you can combine curves. In the [pullback example](#p
 | `linear`, `ease.bias(b)`, `ease.gain(g)` (Valve's, linear at 0.5)       | The game interpolates between the two values directly.                                                                                                                                                       |
 | `in`, `out`, `inOut`, `sine`, `back`, `elastic`, `bounce`, `shaped(fn)` | The client can play only one interpolation per frame. If its frame rate drops below `rate`, the animation can take longer than you specified.   |
 
-`curve.shaped(fn)` makes any function from 0 to 1 an ease.
+`curve.shaped(fn)` makes any function from 0 to 1 an ease. In Rust,
+`curve::shaped(at, lerp)` takes the function as a closure and, after it, a
+`LerpShape` of the bias and gain the game draws it with as one lerp, or `None`
+for the host to sample it.
 
 ## Camera position and aim
 
