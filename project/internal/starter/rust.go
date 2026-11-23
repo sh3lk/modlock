@@ -115,7 +115,7 @@ func rustType(slug string) string {
 }
 
 // rustIgnored is a Rust mod's .gitignore, leaving out its build and Cargo's.
-const rustIgnored = "/build/\n/target/\n"
+const rustIgnored = "/build/\n/target/\n/.modlock/\n"
 
 // rustFiles returns the source files of a new Rust mod.
 func rustFiles(mod Mod) map[string]string {
