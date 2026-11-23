@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Custom game modes for Deadlock, in a language you already know.</strong><br>
-  TypeScript, JavaScript, Luau, Python or Go, sandboxed on the game server.
+  TypeScript, JavaScript, Luau, Python, Go or Rust, sandboxed on the game server.
 </p>
 
 <p align="center">
@@ -19,10 +19,10 @@
 
 ---
 
-Build custom game modes for [Deadlock] in TypeScript, JavaScript, Luau, Python
-or Go. **Modlock** runs your code on the game server in a WebAssembly sandbox.
-All five languages use the same events and game calls, defined in a shared
-Protobuf schema. When you're ready to share your mod, `modlock publish`
+Build custom game modes for [Deadlock] in TypeScript, JavaScript, Luau, Python,
+Go or Rust. **Modlock** runs your code on the game server in a WebAssembly
+sandbox. All six languages use the same events and game calls, defined in a
+shared Protobuf schema. When you're ready to share your mod, `modlock publish`
 uploads it to [hyperline.gg].
 
 [Deadlock]: https://store.steampowered.com/app/1422450/Deadlock/
@@ -47,12 +47,14 @@ command('hello', (player) => {
 | Luau                   | [Luau](https://docs.hyperline.gg/languages/luau)             | [`bounty`](examples/bounty)                       |
 | Python                 | [Python](https://docs.hyperline.gg/languages/python)         | [`hero-build-python`](examples/hero-build-python) |
 | Go                     | [Go](https://docs.hyperline.gg/languages/go)                 | [`race`](examples/race)                           |
+| Rust                   | [Rust](docs/content/languages/rust.mdx)                      | [`hello-rust`](examples/hello-rust)               |
 
 ## Getting started
 
 Install the `modlock` command using one of the options below. If you're
-writing a Go mod, install [Go](https://go.dev/dl/) too. The other languages
-need no separate toolchain.
+writing a Go mod, install [Go](https://go.dev/dl/) too; for a Rust mod, install
+[Rust](docs/content/languages/rust.mdx#the-build). The other languages need no
+separate toolchain.
 
 Windows, in PowerShell:
 
@@ -96,7 +98,10 @@ computer without Deadlock, you can try the command in the terminal instead.
 [Your first mod](https://docs.hyperline.gg/start/first-mod) explains
 the generated files and how live reload works. For a complete game mode, try
 [`arena`](examples/arena) in TypeScript, [`bounty`](examples/bounty) in Luau or
-[`race`](examples/race) in Go. You'll find more in [`examples`](examples).
+[`race`](examples/race) in Go. The Rust examples are
+[`hello-rust`](examples/hello-rust), [`hero-build-rust`](examples/hero-build-rust),
+[`hud-rust`](examples/hud-rust) and [`puppet-rust`](examples/puppet-rust).
+You'll find more in [`examples`](examples).
 
 ## Documentation
 
