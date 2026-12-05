@@ -6,8 +6,8 @@ description: Swap, train and upgrade abilities, buy items, and redraw the abilit
 The calls in the table below swap, train and upgrade a hero's abilities, buy or
 give the hero items, change its ability points, and redraw the ability bar. The
 game applies its own rules and costs to each call. The table gives each call's
-name as TypeScript and Luau write it. Python spells the calls in `snake_case`,
-and Go capitalizes them.
+name as TypeScript and Luau write it. Python and Rust spell the calls in
+`snake_case`, and Go capitalizes them.
 
 | Call                                   | Effect                                                                                                                                                                                                                            |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,15 +46,17 @@ after a hero change or `replaceAbility`.
 
 Each language sets a three-second cooldown like this:
 
-| Language   | Three-second cooldown                                                          |
-| ---------- | ------------------------------------------------------------------------------ |
-| TypeScript | `player.setAbility({ ability: name, cooldown: 3 })`                            |
-| Luau       | `player:setAbility({ ability = name, cooldown = 3 })`                          |
-| Python     | `player.set_ability(modlock.AbilityOptions(ability=name, cooldown=3))`         |
-| Go         | `p.SetAbility(&mod.AbilityOptions{Ability: name, Cooldown: proto.Float32(3)})` |
+| Language   | Three-second cooldown                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| TypeScript | `player.setAbility({ ability: name, cooldown: 3 })`                                                |
+| Luau       | `player:setAbility({ ability = name, cooldown = 3 })`                                              |
+| Python     | `player.set_ability(modlock.AbilityOptions(ability=name, cooldown=3))`                             |
+| Go         | `p.SetAbility(&mod.AbilityOptions{Ability: name, Cooldown: proto.Float32(3)})`                     |
+| Rust       | `player.set_ability(&AbilityOptions { ability: name, cooldown: Some(3.0), ..Default::default() })` |
 
 Go's `Cooldown` is a `*float32`, so an option you do not set stays nil.
-`proto.Float32` comes from `google.golang.org/protobuf/proto`.
+`proto.Float32` comes from `google.golang.org/protobuf/proto`. Rust's `cooldown`
+is an `Option<f32>`, so an option you do not set stays `None`.
 
 ## Game commands a mod claims
 

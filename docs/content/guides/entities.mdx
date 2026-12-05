@@ -7,9 +7,10 @@ The calls on this page work in every language. They read and write any schema
 field of the game's entities, create any entity by its designer name and send
 any input. The
 [Luau](/languages/luau#typed-entities),
-[Python](/languages/python#typed-entities-and-the-console) and
-[Go](/languages/go#typed-entities-and-the-console) pages describe their typed
-classes.
+[Python](/languages/python#typed-entities-and-the-console),
+[Go](/languages/go#typed-entities-and-the-console) and
+[Rust](/languages/rust#typed-entities-and-the-console) pages describe their
+typed classes.
 
 ## Read and write fields
 
@@ -52,6 +53,12 @@ The Go sample writes `int64(500)`, because Go's `WriteField` takes only a
 `bool`, `float64`, `int64`, `string` or `*mod.Vector`. You pass an integer as
 an `int64` even when the field is narrower, as the 32-bit `m_iHealth` is. A
 plain `500` is an `int`, and `WriteField` returns an error for it.
+
+The Rust sample writes `FieldValue::Number(500.0)` because Rust's `write_field`
+takes a `FieldValue`: a `Boolean`, a `Number`, an `Integer`, a `Text` or a
+`Vector`. Rust spells each call in `snake_case`, and a name that is a Rust
+keyword takes `r#`, as `FieldWrite`'s `r#type` and a world object's `r#move`
+do.
 
 For an animated prop, the host finds the `CBaseAnimGraphController` fields
 through the prop's body component. This sample sets a sequence that does not
@@ -206,8 +213,10 @@ spawn_npc(&NpcOptions {
 
 The entities module has a type for each server entity class. Each type has a
 getter and a setter for each field, except string fields. In Go, each field's
-method drops the field's `m_` prefix. In Go, to reach a base class's fields,
-convert the entity to the base class. Each sample adds 50 to the pawn's health:
+method drops the field's `m_` prefix. In Rust, each field is a method under the
+game's own name, such as `m_iHealth()`, with a `get` and a `set`. In Go, to
+reach a base class's fields, convert the entity to the base class. Each sample
+adds 50 to the pawn's health:
 
 <Samples>
 
@@ -363,10 +372,11 @@ Each value you pass to `fireInput` must already have the type its input takes,
 because an input does not convert text. `Alpha` takes an integer, and `Color`
 takes a color written as `0xRRGGBBAA`. `entities.json` lists the type each
 input takes. In Go, the host sends an `int32` as an integer, a `float32` as a
-number and a `uint32` as a color.
+number and a `uint32` as a color. In Rust, `EntityValue` names the type:
+`Integer`, `Number` or `Color`.
 
 `createEntity` returns nothing for a designer name the server does not have, so
-the Luau, Python and Go samples check the created entity before they send
+the Luau, Python, Go and Rust samples check the created entity before they send
 inputs. `fireInput` returns false for an input the entity does not have. For
 either failure, the host logs why, and in Go both calls return an error. Only
 that call fails, and the rest of your mod keeps running.
@@ -392,7 +402,9 @@ that execute arbitrary console commands or unvalidated scripts:
 It takes only that entity's spawn keys, each as the type the entity reads. It
 returns the entity as its class, with a method for each input. In Go, each
 designer name is a value, such as `entity.NpcTrooperBoss`, whose `Create` takes
-the options and a struct of the keys:
+the options and a struct of the keys. In Rust, each is a function, such as
+`entity::npc_trooper_boss()`, whose `create` takes the options and whose
+`create_with` also sets the keys in a closure:
 
 <Samples>
 
@@ -461,6 +473,11 @@ if let Some(guardian) = guardian {
 ```
 
 </Samples>
+
+In Rust each input method has a pair named with `_by`, such as
+`guardian.input_Alpha_by(128, pawn.entity)`, that takes after the input's value
+its activator: the handle of the entity that caused the input, which
+`fire_input` takes last.
 
 A survey covered 1,191 designer names, and `create` includes only the 578 of
 them that spawned and survived on a dedicated server. `create` defaults each of

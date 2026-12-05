@@ -264,8 +264,8 @@ fields alone.
 
 Every entity call fails on its own, so a failure stays inside that call. The
 call logs the failure and returns `undefined` or `false` in TypeScript and Luau,
-or an error in Go, and the mod keeps running. These are the failures a mod can
-meet:
+an error in Go and `None` or `false` in Rust, and the mod keeps running. These
+are the failures a mod can meet:
 
 | Message                                       | Cause                                                        |
 | --------------------------------------------- | ------------------------------------------------------------ |

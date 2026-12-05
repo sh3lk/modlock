@@ -12,9 +12,10 @@ host stores them, so your mod does not need a database of its own.
 Declare a setting in [`mod.json`](/reference/manifest#settings), then read it.
 Every setting's value is text, so a switch or a number has to be converted
 from text. In TypeScript the `settingOn` and `settingNumber` helpers do this, as
-do the `SettingOn` and `SettingNumber` methods in Go, and in Luau and Python you
-compare with `"true"` or parse the number. A bot always reads each setting's
-default. The sample below reads three settings and then sets `layout` to `full`.
+do `SettingOn` and `SettingNumber` in Go and `setting_on` and `setting_number`
+in Rust, while in Luau and Python you compare with `"true"` or parse the number.
+A bot always reads each setting's default. The sample below reads three settings
+and then sets `layout` to `full`.
 
 <Samples>
 
@@ -303,4 +304,6 @@ result for the current match.
 In Python these calls are written in `snake_case` and take their options as
 keyword arguments. In Go they are written `Player.ReportScore`, `ReportMatch`
 and `ReadBoard`, and they return the host's error where the other languages
-return false.
+return false. Rust spells them in `snake_case`, takes a `ScoreReport`, a
+`MatchReport` or a `BoardQuery` in place of the board and its options, and hands
+`done` a `Result`.

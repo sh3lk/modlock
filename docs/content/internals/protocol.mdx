@@ -68,6 +68,7 @@ The messages that the calls between a mod and the host carry are in the packages
 beside
 [`src/wasm/wasm.proto`](https://github.com/paralin/modlock/blob/master/src/wasm/wasm.proto).
 `bun run gen` regenerates all of the Go, TypeScript, Luau, Python and C++ code
-with the protobuf toolchain the repository pins. [Building
+with the protobuf toolchain the repository pins, and the Rust library's
+`host.gen.rs` with `modlock-sdkgen`. [Building
 Modlock](/internals/building#run-the-command-from-a-clone) explains where
 `modlock build` gets the TypeScript library.

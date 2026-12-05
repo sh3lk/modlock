@@ -47,10 +47,10 @@ prop or via routes. `route(player, 'scores', scores)`
 hands its value to every layout your mod shows that player, so several layouts
 share one value without a parent passing it down. A value travels as JSON, and
 the layout sees a change only when your mod sends a different value.
-`route(player, name, undefined)` removes the route. Go's `ui.Route` takes the
-value as JSON text, and an empty text removes the route. The layout file
-includes the library `scripts/modlock/layout.js` in its `<scripts>` block, ahead
-of its own script, and the script reads the values with it:
+`route(player, name, undefined)` removes the route. Go's `ui.Route` and Rust's
+`route` take the value as JSON text, and an empty text removes the route. The
+layout file includes the library `scripts/modlock/layout.js` in its `<scripts>`
+block, ahead of its own script, and the script reads the values with it:
 
 ```xml
 <scripts>
@@ -147,7 +147,9 @@ script. Each property works as it does on an element:
 ```
 
 Python's `layout(bindings={"buy": {"on_press": buy}})`, Luau's `bindings = {
-buy = { onPress = buy } }` and Go's `Layout.Bindings` take the same map.
+buy = { onPress = buy } }`, Go's `Layout.Bindings` and Rust's
+`<layout bindings={...} />` (or `.bind(panel, binding()...)` with
+`PanelBinding`) take the same map.
 
 A property that a binding leaves unset keeps the layout's own value. When the
 mod stops setting a property, the property reverts to the layout's original

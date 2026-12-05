@@ -143,6 +143,19 @@ _, _ = mod.CreateParticle(&mod.ParticleOptions{
 })
 ```
 
+```rust
+// Orange, read from control point 3 as 0 to 1.
+create_particle(&ParticleOptions {
+    resource: "particles/{addon}/rope.vpcf".to_owned(),
+    position: Vector::new(0.0, 0.0, 100.0),
+    point: Some(ParticlePoint {
+        index: 3,
+        position: Vector::new(1.0, 0.5, 0.0),
+    }),
+    ..Default::default()
+});
+```
+
 </Samples>
 
 ## Load heroes and resources
@@ -230,14 +243,18 @@ parry they press themselves. Those cues never come from the server, so
 a rule cannot reach them.
 
 In Luau, pass a particle name as a decimal string, because a Luau number cannot
-hold every 64-bit value.
+hold every 64-bit value. In Rust, call `hide_cues` with a slice of `CueRule`
+values, passing `particle_id: Some(0x...u64)` for a particle.
 
 ## Every call
 
-In Python each call is spelled in `snake_case`, and in Go it starts with a
-capital letter, as in `create_text` and `CreateText`. `Dropper` exists only in
-TypeScript. In TypeScript, import `loadSpot` and `Dropper` from `modlock/kit`,
-and every other call from `modlock`.
+Python and Rust spell each call in `snake_case`, and in Go it starts with a
+capital letter, as in `create_text` and `CreateText`. A Rust object's `move` is
+`r#move`. `Dropper` exists only in TypeScript and Rust. In TypeScript, import
+`loadSpot` and `Dropper` from `modlock/kit`, and every other call from
+`modlock`. Rust's `Dropper::new(catalog, spot, held_by)`, in the `dropper`
+module, also takes a function that returns the dropper from the mod that keeps
+it.
 
 | Call                                                   | Effect                                                                                                |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |

@@ -103,7 +103,7 @@ impl Mod for Hello {
 
 impl Hello {
     fn pad(&mut self, player: Player) {
-        player.watch_controllers(true);
+        player.watch_controllers(true, None);
     }
 }
 ```

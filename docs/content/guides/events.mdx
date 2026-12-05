@@ -140,11 +140,17 @@ Luau calls it on the `modlock` module, such as `modlock.onPlayerJoin`. Python
 spells each event as a `snake_case` decorator, such as
 `@modlock.on_player_join`. Go spells it as an exported function, such as
 `mod.OnPlayerJoin`. In Python, an event that takes a name takes it in the
-decorator, as `@modlock.on_modifier_event("PRE_UNIT_HEALED")` does.
+decorator, as `@modlock.on_modifier_event("PRE_UNIT_HEALED")` does. In Rust,
+each event is a method of `Mod`, such as `start`, `world` and `frame`, or of a
+trait of its own, such as `OnJoin`'s `player_joined`, `player_away` and
+`player_returned`, `OnKill`'s `killed` and `OnPing`'s `ping`, while `command`
+and `modifier_event` are calls the mod makes in `start`.
 
 Python also uses `snake_case` field names. Go exposes each player as a slot,
 such as `heal.GetTargetPlayer()` in the heal sample below. In a player field,
-slot -1 means a non-player unit.
+slot -1 means a non-player unit. Rust uses `snake_case` field names, and each
+player field that can be slot -1 is an `Option<Player>`, `None` where the table
+says slot -1.
 
 | Call                                                | Runs the handler                                                                           |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -194,8 +200,9 @@ When a player's connection drops, the game keeps their seat, hero and team for
 five minutes, so the player is away rather than gone. If they reconnect within
 that window, they resume as the same `Player`. Modlock suppresses UI updates
 while a player is away and restores them when they return. Your mod can track
-disconnects with `onPlayerAway` and `onPlayerReturn` when it needs to pause
-while someone is missing, such as during a ready check.
+disconnects with `onPlayerAway` and `onPlayerReturn` (in Rust, `OnJoin`'s
+`player_away` and `player_returned`) when it needs to pause while someone is
+missing, such as during a ready check.
 
 Each joined player leaves exactly once, when their seat ends. The seat ends
 when they leave the game, when the mod stops serving them, when a stranger
@@ -598,6 +605,44 @@ mod.OnPing(func(ping *mod.PingEvent) *mod.PingResult {
 })
 ```
 
+```rust
+use std::collections::HashSet;
+
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct Quiet {
+    /// quiet holds the players who typed /quiet.
+    quiet: HashSet<i32>,
+}
+
+impl Quiet {
+    fn quiet(&mut self, player: Player) {
+        self.quiet.insert(player.slot());
+    }
+}
+
+impl Mod for Quiet {
+    fn start(&mut self, _event: &StartEvent) {
+        command("quiet", Self::quiet);
+    }
+}
+
+impl OnPing for Quiet {
+    fn ping(&mut self, event: &PingEvent) -> PingResult {
+        if event.kind == PingKind::Wheel && self.quiet.contains(&event.player.slot()) {
+            return PingResult {
+                block: true,
+                ..PingResult::default()
+            };
+        }
+        PingResult::default()
+    }
+}
+
+modlock::run!(Quiet::default());
+```
+
 </Samples>
 
 Instead of blocking a ping, a handler can mute its voice line for specific
@@ -682,12 +727,61 @@ mod.OnPing(func(ping *mod.PingEvent) *mod.PingResult {
 })
 ```
 
+```rust
+use std::collections::HashMap;
+
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct MutePings {
+    /// muted maps each player to the players whose ping voices they muted.
+    muted: HashMap<i32, Vec<i32>>,
+}
+
+impl MutePings {
+    fn mute(&mut self, player: Player, arguments: &str) {
+        let target = players()
+            .into_iter()
+            .find(|other| other.name == arguments.trim())
+            .map(|other| other.player.slot());
+        if let Some(target) = target {
+            self.muted.entry(target).or_default().push(player.slot());
+        }
+    }
+}
+
+impl Mod for MutePings {
+    fn start(&mut self, _event: &StartEvent) {
+        command("mutepings", Self::mute);
+    }
+}
+
+impl OnPing for MutePings {
+    fn ping(&mut self, event: &PingEvent) -> PingResult {
+        PingResult {
+            block: false,
+            mute_voice: self
+                .muted
+                .get(&event.player.slot())
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
+}
+
+modlock::run!(MutePings::default());
+```
+
 </Samples>
 
 The handler runs synchronously during ping processing, so it must return
 immediately; defer other work, such as sending a chat message, with a timer. If
 any handler blocks the ping, the ping is blocked. Otherwise, `muteVoice` lists
 from all handlers are combined.
+
+In Rust, `OnPing`'s `ping` takes a `PingEvent` and returns a `PingResult`,
+whose `mute_voice` lists the slots; the kind is `PingKind::Map`,
+`PingKind::Wheel`, `PingKind::QuickResponse` or `PingKind::Ability`.
 
 | Field     | Meaning                                                                     |
 | --------- | --------------------------------------------------------------------------- |

@@ -170,6 +170,20 @@ func record(name string) {
 record("my-mod-round-1")
 ```
 
+```rust
+use modlock::console;
+
+fn record(name: &str) {
+    console::tv_enable_dynamic().set(true);
+    console::tv_delay().set(0);
+    console::tv_transmitall().set(true);
+    console::tv_enable().set(true);
+    console::tv_record().run(&[name]);
+}
+
+record("my-mod-round-1");
+```
+
 </Samples>
 
 `tv_enable_dynamic` starts SourceTV without a map change.

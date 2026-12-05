@@ -4,9 +4,10 @@ description: Draw a HUD, a menu or a notice on a player's screen.
 ---
 
 You draw an interface with your language's interface library: JSX in
-TypeScript, `@modlock/ui` in Luau, `modlock.ui` in Python and `mod/ui` in Go.
-Each library also has a HUD kit, `hud`, with components that look like the
-game's own HUD, and a set of style tokens, `theme`, for your mod's own panels.
+TypeScript, `@modlock/ui` in Luau, `modlock.ui` in Python, `mod/ui` in Go and
+`modlock::ui` in Rust. Each library also has a HUD kit, `hud`, with components
+that look like the game's own HUD, and a set of style tokens, `theme`, for your
+mod's own panels.
 
 The sample below shows a player a screen with one button. `openPicks` draws the
 screen, shows the mouse cursor so the player can click, and blocks the fire
@@ -96,37 +97,59 @@ func closePicks(p mod.Player) {
 }
 ```
 
+```rust
+// use modlock::ui::*;
+fn open_picks(player: Player) {
+    show(player, ui! {
+        <panel style={{ flow: Flow::Down, padding: 24, background: "#101820e0" }}>
+            <label text="Pick a hero" style={{ font_size: 28 }} />
+            <button on_press={|_: &mut Picks, player: Player| close_picks(player)}>"Ready"</button>
+        </panel>
+    });
+    free_cursor(player, true);
+    player.block_input(Buttons::ATTACK | Buttons::ALT_FIRE | Buttons::MELEE);
+}
+
+fn close_picks(player: Player) {
+    player.block_input(0);
+    hide(player);
+}
+```
+
 </Samples>
 
 ## Calls
 
 The table gives each call's TypeScript name. Luau uses the same names, Python
 writes them in `snake_case`, and Go capitalizes them. Two Go names differ: a
-`toast` with seconds is `ToastFor`, and `uiSound` is `Sound`.
+`toast` with seconds is `ToastFor`, and `uiSound` is `Sound`. Rust writes the
+tree as tags in the `ui!` macro, as the [Rust page](/languages/rust#interfaces)
+shows, and spells each call in `snake_case`: `toast_for` for a `toast` with
+seconds, and `sound` for `uiSound`.
 
-| Call                                          | Effect                                                                                                                                                                                                                                                                                                          |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `show(player, element)`, `hide(player)`       | Show a player an interface written in JSX, or remove it.                                                                                                                                                                                                                                                        |
-| `toast(player, text, seconds?)`               | Show a player a short notice that fades away.                                                                                                                                                                                                                                                                   |
-| `uiSound(player, sound, { seconds? })`        | Play a game sound event once to one player, whether or not they have a hero. `seconds` cuts the sound short. For a run of sounds, such as a wheel's ticks, use `playTimeline`.                                                                                                                                  |
-| `playTimeline(player, id, { clock?, steps })` | Play a timed list of steps. Each step starts `at` a number of seconds from the start. It gives a `class` and a `style` to the elements listed in its `measure`, and plays its `sound`. Playing a timeline again starts it over. With `clock: 'game'` it waits while the game is paused.                         |
-| `cancelTimeline(player, id)`                  | Stop a timeline. Its elements lose the classes and styles its steps gave them, and its sounds still to come do not play.                                                                                                                                                                                        |
+| Call                                          | Effect                                                                                                                                                                                                                                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show(player, element)`, `hide(player)`       | Show a player an interface written in JSX, or remove it.                                                                                                                                                                                                                                          |
+| `toast(player, text, seconds?)`               | Show a player a short notice that fades away.                                                                                                                                                                                                                                                     |
+| `uiSound(player, sound, { seconds? })`        | Play a game sound event once to one player, whether or not they have a hero. `seconds` cuts the sound short. For a run of sounds, such as a wheel's ticks, use `playTimeline`.                                                                                                                    |
+| `playTimeline(player, id, { clock?, steps })` | Play a timed list of steps. Each step starts `at` a number of seconds from the start. It gives a `class` and a `style` to the elements listed in its `measure`, and plays its `sound`. Playing a timeline again starts it over. With `clock: 'game'` it waits while the game is paused. In Rust, `play_timeline` takes `TimelineClock` and `&[TimelineStep]`. |
+| `cancelTimeline(player, id)`                  | Stop a timeline. Its elements lose the classes and styles its steps gave them, and its sounds still to come do not play. In Rust, `cancel_timeline`.                                                                                                                                              |
 | `hideHud(player, parts)`                      | Hide parts of the game's HUD, such as `'topBar'`, `'minimap'`, `'minimapPlayers'`, `'inventory'`, `'quickbuy'`, `'crosshair'`, `'castFailed'`, `'eventIndicators'`, `'statusIndicators'`, `'killFeed'`, `'objectives'`, `'hints'`, `'unitMarkers'`, `'testingTools'` or `'all'`. Passing `[]` shows them again. |
-| `hideHudForAll(parts)`                        | Hide parts of the game's HUD from every player, including players who join later. TypeScript only.                                                                                                                                                                                                              |
-| `showChatLines(options?)`                     | Show chat lines as subtitles above the ability bar, with the speaker's portrait and name. TypeScript only.                                                                                                                                                                                                      |
-| `showSpeakers(options?)`                      | Show who each player hears on voice chat, as portraits and names at the left edge. TypeScript only.                                                                                                                                                                                                             |
-| `freeCursor(player, free)`                    | Show the mouse cursor, so the player can click without holding Tab. `false` gives the mouse back to aiming. See [The cursor](#the-cursor).                                                                                                                                                                      |
-| `abilityBarPresses(player, onPress?)`         | Call `onPress` for each click on the game's ability bar, by slot. See [Abilities](/guides/abilities).                                                                                                                                                                                                           |
-| `followAction(player, action, onPhase?)`      | Call `onPhase` on each use of a game action, `'scoreboard'` or `'extraInfo'`, on whichever key the player bound it to: `'pressed'`, then `'released'` or `'cancelled'`. See [Follow a game action](#follow-a-game-action).                                                                                      |
-| `followOverlay(player, onChange?)`            | Call `onChange` with which of the game's overlays has the player's input, such as `'chat'`, `'shop'` or `'escapeMenu'`, and with `'none'` once the game has the input back. See [Follow the stock overlays](#follow-the-stock-overlays).                                                                        |
-| `followPlacement(player, onPlace?)`           | Call `onPlace` with the screen's size, the HUD's frame and the box of each element you named with `measure`. See [Place by the screen](#place-by-the-screen).                                                                                                                                                   |
-| `inHudFrame(player, on)`                      | Draw the interface inside the HUD's frame. On a screen wider than 16:9, a player can keep the HUD in the middle 16:9, and the frame is that middle part.                                                                                                                                                        |
-| `abilityDisplay(viewer, rows?)`               | Show a viewer the abilities you list for each player on the Tab screen and the viewer's ability bar, where the game would show a replaced ability as the one it replaced. Calling it without rows brings back the game's own.                                                                                   |
-| `cursorFree(player)`                          | Read whether the player's cursor is up now, whether your mod or the player put it there.                                                                                                                                                                                                                        |
-| `items`, `item(name)`                         | The shop's items, each with its id, slot, tier, active, imbue and icon. TypeScript only.                                                                                                                                                                                                                        |
-| `player.screenEffect(effect, timing?)`        | Play `'black'`, `'killed'`, `'blinded'`, `'darkness'` or `'matchIntro'` over the player's view.                                                                                                                                                                                                                 |
-| `player.clearScreenEffect(effect)`            | End an effect, such as lifting a black screen when a round starts.                                                                                                                                                                                                                                              |
-| `route(player, name, value)`                  | Pass `value` under `name` to every layout of the mod. See [Layouts](/guides/layouts).                                                                                                                                                                                                                           |
+| `hideHudForAll(parts)`                        | Hide parts of the game's HUD from every player, including players who join later. TypeScript only.                                                                                                                                                                                                |
+| `showChatLines(options?)`                     | Show chat lines as subtitles above the ability bar, with the speaker's portrait and name. TypeScript and Rust only.                                                                                                                                                                               |
+| `showSpeakers(options?)`                      | Show who each player hears on voice chat, as portraits and names at the left edge. TypeScript and Rust only.                                                                                                                                                                                      |
+| `freeCursor(player, free)`                    | Show the mouse cursor, so the player can click without holding Tab. `false` gives the mouse back to aiming. See [The cursor](#the-cursor).                                                                                                                                                        |
+| `abilityBarPresses(player, onPress?)`         | Call `onPress` for each click on the game's ability bar, by slot. See [Abilities](/guides/abilities).                                                                                                                                                                                             |
+| `followAction(player, action, onPhase?)`      | Call `onPhase` on each use of a game action, `'scoreboard'` or `'extraInfo'` (`GameAction::Scoreboard` or `GameAction::ExtraInfo` in Rust), on whichever key the player bound it to: `'pressed'`, then `'released'` or `'cancelled'`. See [Follow a game action](#follow-a-game-action). In Rust, `ignore_action` stops following. |
+| `followOverlay(player, onChange?)`            | Call `onChange` with which of the game's overlays has the player's input, such as `'chat'`, `'shop'` or `'escapeMenu'`, and with `'none'` once the game has the input back. See [Follow the stock overlays](#follow-the-stock-overlays). In Rust, `ignore_overlay` stops following.             |
+| `followPlacement(player, onPlace?)`           | Call `onPlace` with the screen's size, the HUD's frame and the box of each element you named with `measure`. See [Place by the screen](#place-by-the-screen). In Rust, `ignore_placement` stops following.                                                                                        |
+| `inHudFrame(player, on)`                      | Draw the interface inside the HUD's frame. On a screen wider than 16:9, a player can keep the HUD in the middle 16:9, and the frame is that middle part.                                                                                                                                          |
+| `abilityDisplay(viewer, rows?)`               | Show a viewer the abilities you list for each player on the Tab screen and the viewer's ability bar, where the game would show a replaced ability as the one it replaced. Calling it without rows brings back the game's own.                                                                     |
+| `cursorFree(player)`                          | Read whether the player's cursor is up now, whether your mod or the player put it there.                                                                                                                                                                                                          |
+| `items`, `item(name)`                         | The shop's items, each with its id, slot, tier, active, imbue and icon. TypeScript and Rust only; Rust spells the list `ITEMS`.                                                                                                                                                                   |
+| `player.screenEffect(effect, timing?)`        | Play `'black'`, `'killed'`, `'blinded'`, `'darkness'` or `'matchIntro'` over the player's view.                                                                                                                                                                                                   |
+| `player.clearScreenEffect(effect)`            | End an effect, such as lifting a black screen when a round starts.                                                                                                                                                                                                                                |
+| `route(player, name, value)`                  | Pass `value` under `name` to every layout of the mod. See [Layouts](/guides/layouts).                                                                                                                                                                                                             |
 
 ## The cursor
 
@@ -248,7 +271,10 @@ subtitles. Each subtitle sits low in the middle of the screen, a little above
 the ability bar, and shows the speaker's small portrait, their name in their
 team's color and the line itself, on a slim translucent band. The subtitles
 hide while the player has the game's chat box open, because the chat box shows
-the same history. Call both when the mod loads:
+the same history. Call both when the mod loads. Rust has no `hideHudForAll`, so
+its sample hides the top bar from each player as they join with `hide_hud`:
+
+<Samples>
 
 ```ts
 import { hideHudForAll, showChatLines, showSpeakers } from 'modlock'
@@ -257,6 +283,24 @@ hideHudForAll(['topBar'])
 showChatLines()
 showSpeakers()
 ```
+
+```rust
+// use modlock::ui::*;
+impl Mod for Hello {
+    fn start(&mut self, _event: &StartEvent) {
+        show_chat_lines(ChatLines::default());
+        show_speakers(Speakers::default());
+    }
+}
+
+impl OnJoin for Hello {
+    fn player_joined(&mut self, event: &PlayerJoinedEvent) {
+        hide_hud(event.connection.player, &[HudPart::TopBar]);
+    }
+}
+```
+
+</Samples>
 
 At most four lines show at once. The newest is at the bottom, and older ones
 are dimmer. A speaker's next line replaces their last one, and a long line
@@ -285,6 +329,16 @@ shows and hides each row from the voice marks on the hidden top bar, so your mod
 does not have to act when a voice starts or stops. `{ scale }` sizes the rows,
 and `{ speaker }` takes the same function as `showChatLines`, so a player looks
 the same in both.
+
+In Rust the options are the fields of `ChatLines` and `Speakers`, and each's
+`speaker` method takes a method of the mod, or a closure that takes the mod,
+so the mod's own state decides how each speaker shows:
+`show_chat_lines(ChatLines::default().speaker(Self::seen))` and
+`show_speakers(Speakers::default().speaker(Self::seen))`, with
+`fn seen(&mut self, speaker: Player, viewer: Player) -> ChatSpeaker`. For
+chat lines it runs when the lines change: when a line is heard, when one
+expires, when a speaker leaves and for a player who joins. For speakers it
+runs once a second to check whether any row changed.
 
 The library draws the chat lines and the speakers as layers of their own, over
 whatever interface your mod shows each player, in the same way it draws toasts.
@@ -390,15 +444,17 @@ twentieth of the track when it does not set a `step`, and the handle still stops
 at its neighbors. Enter, or the controller's confirm button, makes the next
 handle active, and the active handle shows an outline. Each of those moves runs
 `onChange` with every value at once, and `onHold` receives it as a release. In
-Python the element is `range_`, and in Go it is `ui.Range`.
+Python the element is `range_`, in Go it is `ui.Range`, and in Rust it is
+`<range>` (`ui::range()`, with `on_hold`, `on_move` and `on_change`).
 
-In TypeScript, you can choose which control gets the keyboard. `focusOrder` on a
-button or an input sets its place in the game's keyboard and controller
-navigation, lowest first. `initialFocus` gives a control the keyboard when its
-menu opens. A button with `submits` is pressed when the player presses Enter in
-an entry of the same menu, after the entry's edit has been sent. So the player
-can type a name and press Enter to save it. Escape still closes the menu, and
-it does not call the mod.
+In TypeScript and Rust, you can choose which control gets the keyboard.
+`focusOrder` (`focus_order` in Rust) on a button or an input sets its place in
+the game's keyboard and controller navigation, lowest first. `initialFocus`
+(`initial_focus` in Rust) gives a control the keyboard when its menu opens. A
+button with `submits` is pressed when the player presses Enter in an entry of
+the same menu, after the entry's edit has been sent. So the player can type a
+name and press Enter to save it. Escape still closes the menu, and it does not
+call the mod.
 
 ## Long lists
 
@@ -433,18 +489,19 @@ again costs only its window, even if draws in between did not include the list.
 So keep the array while its rows stay the same, and pass a new array to change
 them. Give the array the type `ListRow[]`. When its rows have properties that
 `ListRow` does not have, a WebAssembly build copies the array each time it is
-passed, and the library then sorts each copy again. In Go and Python, the
+passed, and the library then sorts each copy again. In Go, Python and Rust, the
 library cannot tell that a draw passes the same array, so in those languages you
-make the rows once as a value, with `ui.NewRows` in Go or `ui.Rows` in Python. A
-draw that passes the same value again also costs only its window.
+make the rows once as a value, with `ui.NewRows` in Go, `ui.Rows` in Python or
+`ui::Rows::new` (of `ui::ListRow` values) in Rust. A draw that passes the same
+value again also costs only its window.
 
 `rowHeight` sets every row's height, from 1 to 1000 pixels, and the list's own
 `height` sets how much of the list shows. The template is a panel, label or
 image that contains at most fifteen more panels, labels or images, and it cannot
 contain a button or an input. A row has at most sixteen fields. The host accepts
 at most 20,000 rows in one list and a window of at most 256 rows, with at most 2
-MiB of rows across one player's interface. In Python the element is `list_`, and
-in Go it is `ui.List`.
+MiB of rows across one player's interface. In Python the element is `list_`, in
+Go it is `ui.List`, and in Rust it is `<list>` (`ui::list()`).
 
 The player focuses a row with the arrow keys or the controller. They choose it
 with Enter, the controller's confirm button or a click. A choice runs
@@ -473,9 +530,9 @@ took its place. When no row has the selected key, no row shows as selected.
 
 ## Local menus and portable text
 
-A TypeScript `<menu>` gives the player a cursor to change settings or read a
-result, and gives the mouse back when they are done, without a round trip to
-the server. How it opens depends on its `mode`:
+A TypeScript or Rust `<menu>` gives the player a cursor to change settings or
+read a result, and gives the mouse back when they are done, without a round trip
+to the server. How it opens depends on its `mode`:
 
 - `mode="toggle"` opens the menu on one press of the game's scoreboard binding
   (Tab by default) and closes it on the next.
@@ -495,13 +552,15 @@ menus with a higher priority is open, and otherwise it replaces the open menu.
 So an alert at priority 2 can interrupt a warning at priority 1, and the warning
 waits behind the alert. A request always waits while another mod's menu is
 open, and the game's own interface always comes first. Put a `<menuClose>`
-inside a menu to give it a button that closes it. The menu also closes client-side—without notifying the mod—when the player
-presses Escape, a stock overlay takes focus, or its parent panel is removed.
+(`<menu_close>` in Rust) inside a menu to give it a button that closes it. The
+menu also closes client-side—without notifying the mod—when the player presses
+Escape, a stock overlay takes focus, or its parent panel is removed.
 
-`<documentOutput text={text} />` shows plain text that the player can select and
-copy with the game's usual controls, such as an export. `<documentInput>` gives
-the player a draft of several lines to type or paste into. It does not send
-anything while they type or paste, or when they press Enter in the draft.
+`<documentOutput text={text} />` (`<document_output text={text} />` in Rust)
+shows plain text that the player can select and copy with the game's usual
+controls, such as an export. `<documentInput>` (`<document_input>` in Rust)
+gives the player a draft of several lines to type or paste into. It does not
+send anything while they type or paste, or when they press Enter in the draft.
 Instead, the form's button sends the whole draft to `onSubmit(player, text)`.
 `submitLabel` sets the button's text, `"Submit"` by default. Use `placeholder`
 to show the format you expect, and `disabled` to stop editing and sending for a
@@ -517,6 +576,10 @@ it reaches `onSubmit(player, text)`. Any other ending calls
 - `expired`: the transfer did not finish in time.
 - `cancelled`: the player closed the menu while the draft was sending.
 - `malformed`: frames were missing, or were not text.
+
+Rust spells these attributes in `snake_case` (`open_label`, `open_request`,
+`submit_label`, `on_submit`, `on_failure`), takes `MenuMode` for `mode`, and
+hands `on_failure` a `DocumentFailure`.
 
 A transfer has 20 seconds plus its sending time, which is about one second for
 each 14,400 bytes, so a full-size document has about 38 seconds. Show the player
@@ -567,23 +630,32 @@ show(player, top_strip(heading="Round 2")[score(points=(1, 0))])
 ui.Show(p, hud.TopStrip{Heading: "Round 2", Children: hud.Score{Points: [2]int{1, 0}}})
 ```
 
+```rust
+// use modlock::hud;
+show(player, ui! {
+    <hud::top_strip heading="Round 2">
+        <hud::score near={1} far={0} />
+    </hud::top_strip>
+});
+```
+
 </Samples>
 
-| Component               | Draws                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `<Text role>`           | Text in one of the kit's type roles.                                                                                     |
-| `<Plate>`, `<Pill>`     | A dark plate under text, so the text stays readable over a bright sky.                                                   |
-| `<Pips>`                | A count, drawn the way the round counter draws it.                                                                       |
-| `<Tag>`                 | A status label.                                                                                                          |
-| `<Banner>`              | An announcement of a moment.                                                                                             |
-| `<TopStrip>`, `<Score>` | The top of the screen, with a score in it.                                                                               |
-| `<Roster>`              | The players down the top right corner, with hero portraits.                                                              |
-| `<Action kind>`         | A button in the game's menu look, with its hover, sounds and disabled state. A `danger` action ends or leaves something. |
-| `<Tabs>`                | A row of pages, the selected one over an accent rule.                                                                    |
-| `<Chips>`               | A row of options, the chosen one filled with the accent.                                                                 |
-| `<Stepper>`             | A value between two arrows, to step through a short list without a menu.                                                 |
-| `<Switch>`              | A setting that turns on or off.                                                                                          |
-| `<Meter value>`         | A bar that eases to each new value.                                                                                      |
+| Component               | Draws                                                                                                                                                                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<Text role>`           | Text in one of the kit's type roles.                                                                                                                                                                                          |
+| `<Plate>`, `<Pill>`     | A dark plate under text, so the text stays readable over a bright sky.                                                                                                                                                        |
+| `<Pips>`                | A count, drawn the way the round counter draws it.                                                                                                                                                                            |
+| `<Tag>`                 | A status label.                                                                                                                                                                                                               |
+| `<Banner>`              | An announcement of a moment.                                                                                                                                                                                                  |
+| `<TopStrip>`, `<Score>` | The top of the screen, with a score in it.                                                                                                                                                                                    |
+| `<Roster>`              | The players down the top right corner, with hero portraits. In Rust it draws nothing without rows, and `hud::roster_key(rows)` returns what it shows, to redraw only when that changes.                                       |
+| `<Action kind>`         | A button in the game's menu look, with its hover, sounds and disabled state. A `danger` action ends or leaves something (in Rust, the `danger` bool on `hud::action`).                                                        |
+| `<Tabs>`                | A row of pages, the selected one over an accent rule (`hud::tabs` in Rust).                                                                                                                                                   |
+| `<Chips>`               | A row of options, the chosen one filled with the accent (`hud::chips` in Rust).                                                                                                                                               |
+| `<Stepper>`             | A value between two arrows, to step through a short list without a menu (`hud::stepper` in Rust).                                                                                                                             |
+| `<Switch>`              | A setting that turns on or off (`hud::switch` in Rust).                                                                                                                                                                       |
+| `<Meter value>`         | A bar that eases to each new value.                                                                                                                                                                                           |
 
 `theme` contains the tokens for your mod's own panels, such as `theme.tones`
 and `theme.sizes`. Each entry in `heroes` has its small `portrait`.

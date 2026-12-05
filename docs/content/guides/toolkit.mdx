@@ -9,17 +9,17 @@ that most game modes repeat. In TypeScript, you import `Stragglers` and
 the library, and you import the other helpers from `modlock`. The Languages
 column shows which languages have each helper:
 
-| Helper                                | Does                                                                                           | Languages  |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------- |
-| [`seat`](#seat-the-players)           | Gives a player a hero on a team, without a team or hero screen.                                | All        |
-| [`setFreeForAll`](#play-free-for-all) | Makes every hero an enemy of every other.                                                      | All        |
-| [`Cast`](#keep-the-players-with-cast) | Tracks each human player and applies the hero, team and respawn delay your mod wants for them. | All        |
-| [`Stragglers`](#clear-stragglers)     | Kicks players stuck joining and kills heroes left without a player.                            | TypeScript |
-| [`vector`](#vectors-and-hud-text)     | Measures and combines points, and turns heroes to face them.                                   | TypeScript |
-| [`format`](#vectors-and-hud-text)     | Writes numbers as a HUD shows them.                                                            | TypeScript |
-| [`ground`](#find-the-floor)           | Finds the floor under a point. Every language has `trace`, which `ground` is built on.         | TypeScript |
-| [`RaceGate`](#stand-a-race-gate)      | Stands a glowing gate across a lane.                                                           | TypeScript |
-| [`frameClock`](#time-your-frames)     | Shows which part of your mod takes the time in a slow frame.                                   | TypeScript |
+| Helper                                | Does                                                                                           | Languages        |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------- |
+| [`seat`](#seat-the-players)           | Gives a player a hero on a team, without a team or hero screen.                                | All              |
+| [`setFreeForAll`](#play-free-for-all) | Makes every hero an enemy of every other.                                                      | All              |
+| [`Cast`](#keep-the-players-with-cast) | Tracks each human player and applies the hero, team and respawn delay your mod wants for them. | All              |
+| [`Stragglers`](#clear-stragglers)     | Kicks players stuck joining and kills heroes left without a player.                            | TypeScript, Rust |
+| [`vector`](#vectors-and-hud-text)     | Measures and combines points, and turns heroes to face them.                                   | TypeScript, Rust |
+| [`format`](#vectors-and-hud-text)     | Writes numbers as a HUD shows them.                                                            | TypeScript, Rust |
+| [`ground`](#find-the-floor)           | Finds the floor under a point. Every language has `trace`, which `ground` is built on.         | TypeScript, Rust |
+| [`RaceGate`](#stand-a-race-gate)      | Stands a glowing gate across a lane.                                                           | TypeScript, Rust |
+| [`frameClock`](#time-your-frames)     | Shows which part of your mod takes the time in a slow frame.                                   | TypeScript, Rust |
 
 ## Seat the players
 
@@ -292,18 +292,23 @@ impl Mod for Hello {
 | `bots`  | Makes bots members or kicks them. Without `bots`, bots are left out.                                                                                                                              |
 | `want`  | A hero, team and respawn delay for everyone, or a function that takes the member and is called each frame. Without a team, a member keeps their hero's team or joins the side with fewer members. |
 
+In Rust, `Cast::new(bots)` takes only what to do with bots, `Bots::Skip`,
+`Bots::Join` or `Bots::Kick`, and `cast.frame(seconds, join, leave, want)`
+takes the other three as functions on each frame, `want` always as a function
+of the member.
+
 On each frame, `Cast` reads each member's hero once. At most once per second, it
 retries applying any desired hero, team, or respawn delay that has not taken
 effect yet. `Cast` tracks joins and leaves from host player events, so on frames
 with no membership changes it does not scan the player list. Read each member's hero from `Cast` instead of querying the game again, since
 `Cast` already caches it for the frame:
 
-| TypeScript and Luau | Python      | Go        | Returns                                   |
-| ------------------- | ----------- | --------- | ----------------------------------------- |
-| `size`              | `size`      | `Size`    | How many members there are.               |
-| `members`           | `members()` | `Members` | Every member.                             |
-| `get(player)`       | `get`       | `Get`     | The member for a player, if they are one. |
-| `pawn(player)`      | `pawn`      | `Pawn`    | The member's hero as Cast last read it.   |
+| TypeScript and Luau | Python      | Go        | Rust        | Returns                                   |
+| ------------------- | ----------- | --------- | ----------- | ----------------------------------------- |
+| `size`              | `size`      | `Size`    | `len()`     | How many members there are.               |
+| `members`           | `members()` | `Members` | `members()` | Every member.                             |
+| `get(player)`       | `get`       | `Get`     | `get`       | The member for a player, if they are one. |
+| `pawn(player)`      | `pawn`      | `Pawn`    | `pawn`      | The member's hero as Cast last read it.   |
 
 ## Clear stragglers
 
@@ -316,6 +321,8 @@ player, just as [`Strays`](/mechanics/rotation#heroes-left-behind) does. Create
 one `Stragglers`, keep it, and call `sweep(now)` each frame, where `now` is the
 frame time in seconds:
 
+<Samples>
+
 ```ts
 import { onFrame } from 'modlock'
 import { Stragglers } from 'modlock/kit'
@@ -324,8 +331,28 @@ const stragglers = new Stragglers({ connectSeconds: 120 })
 onFrame(({ timeSeconds }) => stragglers.sweep(timeSeconds))
 ```
 
+```rust
+struct Hello {
+    stragglers: Stragglers,
+}
+
+impl Default for Hello {
+    fn default() -> Self {
+        Hello { stragglers: Stragglers::new().connect_seconds(120.0) }
+    }
+}
+
+impl Mod for Hello {
+    fn frame(&mut self, event: &FrameEvent) {
+        self.stragglers.sweep(event.time_seconds);
+    }
+}
+```
+
+</Samples>
+
 `sweepStragglers(options?)` does the same in one line. The library then calls
-`sweep` each frame for as long as the mod runs:
+`sweep` each frame for as long as the mod runs. Rust has no `sweepStragglers`:
 
 ```ts
 import { sweepStragglers } from 'modlock/kit'
@@ -337,6 +364,9 @@ sweepStragglers()
 | ---------------- | ------- | ------------------------------------------------------------------------------------------------- |
 | `connectSeconds` | 120     | Kicks a human still joining this long after the sweep first saw them. Zero or less never kicks.   |
 | `heroes`         | `true`  | Kills each hero that has been without a player for `strayGraceSeconds` and holds off its respawn. |
+
+In Rust, `Stragglers::new()` takes both defaults, `connect_seconds(seconds)`
+sets the first and `leave_heroes()` turns the second off.
 
 The sweep checks once a second and kicks each connection once, by name, with
 `kick "name"`. When a name is empty or contains a quotation mark, the sweep logs
@@ -360,6 +390,10 @@ with positive pitch looking down.
 | `vector.distance`, `flatDistance`, `toward`, `lerp`, arithmetic | Measure and combine points.                          |
 | `yawToward`, `level`, `aimAt`, `forward`                        | Turn a hero to face a point, or read where it looks. |
 
+In Rust these are methods of `Vector` and `Angles` in `snake_case`, such as
+`from.distance(to)`, `from.aim_at(to)` and `Angles::level(yaw)`, and vectors
+add, subtract and scale with `+`, `-` and `*`.
+
 `format` writes numbers the way players read them, because the game's scripts
 do not have locale data:
 
@@ -373,6 +407,9 @@ do not have locale data:
 | `count(3, 'kill')`            | `3 kills` |
 | `clip('Lady Geist wins', 10)` | `Lady…`   |
 
+In Rust, `format` is the `modlock::format` module, and its `count_of` takes a
+plural that is not the thing with an `s`.
+
 ## Find the floor
 
 `ground(point)` returns the floor position beneath a point, or `undefined` if no
@@ -380,7 +417,8 @@ floor is within range, the point is inside solid geometry, or world collision is
 not ready. `ground(spawn) ?? spawn` keeps the point when `ground` finds nothing
 below it. `ground` traces straight down through solid and player clip, from 64
 units above the point to 1024 below. The `above`, `below` and `layers` options
-change the reach.
+change the reach. In Rust, `ground(point, Ground::default())` returns an
+`Option`, and the three are the fields of `Ground`.
 
 `trace(options)` returns how a line ended, keyed by case: `{ hit }` holds where
 it first hit something, `{ miss }` means it reached its end, and
@@ -397,6 +435,8 @@ made of thin glowing lines inside a racing checker band, Tron cyan by default.
 direction in degrees that a runner passes through. Precache `raceGateResources`
 in `onStart`:
 
+<Samples>
+
 ```ts
 import { ground, onStart, precache } from 'modlock'
 import { RaceGate, raceGateResources } from 'modlock/kit'
@@ -407,17 +447,41 @@ const gate = RaceGate.stand({ foot: ground(spot) ?? spot, yaw: 90 })
 gate.remove()
 ```
 
+```rust
+use modlock::racegate::{RaceGate, RaceGateOptions, RACE_GATE_RESOURCES};
+
+impl Mod for Hello {
+    fn start(&mut self, _event: &StartEvent) {
+        precache(&PrecacheOptions {
+            resources: RACE_GATE_RESOURCES.map(str::to_owned).to_vec(),
+            ..Default::default()
+        });
+    }
+}
+
+let foot = ground(spot, Ground::default()).unwrap_or(spot);
+let mut gate = RaceGate::stand(&RaceGateOptions::at(foot, 90.0));
+gate.remove();
+```
+
+</Samples>
+
 | Option            | Default    | Does                                                                                                                                  |
 | ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `width`, `height` | 112 by 144 | Size the opening, rounded to whole 8-unit cells.                                                                                      |
 | `color`, `faded`  | Cyan       | Color the band's inner and outer rings. World text and beams ignore alpha, so the outer ring uses a darker shade to look see-through. |
 | `viewer`          | Everyone   | Shows the gate to one player slot only.                                                                                               |
 
+In Rust the options are the fields of `RaceGateOptions`, which
+`RaceGateOptions::at(foot, yaw)` fills with the defaults.
+
 ## Time your frames
 
 `frameClock` measures how much of a server frame your mod spends and breaks it
 down by named section. Call `begin` as a frame starts, `lap` with a name after
 each part, and `end` with the frame's tick:
+
+<Samples>
 
 ```ts
 import { frameClock, onFrame } from 'modlock'
@@ -431,6 +495,23 @@ onFrame((frame) => {
   frameClock.end(frame.tick)
 })
 ```
+
+```rust
+use modlock::frame_clock;
+
+impl Mod for Hello {
+    fn frame(&mut self, event: &FrameEvent) {
+        frame_clock::begin();
+        self.move_bots();
+        frame_clock::lap("bots");
+        self.draw_hud();
+        frame_clock::lap("hud");
+        frame_clock::end(event.tick);
+    }
+}
+```
+
+</Samples>
 
 Once a minute, `frameClock` logs the median and slowest frame, and each part's
 mean and slowest milliseconds. It also logs the parts that cost the most in the

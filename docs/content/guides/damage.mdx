@@ -209,7 +209,8 @@ lethal hit to your `onDamaged` handler.
 
 Python uses `snake_case` field names. In Go, each player is its slot number, so
 `kill.GetVictimPlayer()` returns the slot itself rather than an object with a
-`slot` field.
+`slot` field. Rust uses `snake_case` field names, and each player is an
+`Option<Player>`, `None` where the table says slot -1.
 
 | Field            | Holds                                                                                             |
 | ---------------- | ------------------------------------------------------------------------------------------------- |
