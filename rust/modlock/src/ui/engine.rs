@@ -13,9 +13,10 @@ use super::element::{label, panel, Children, Element, Handlers, Slot};
 use super::style::FIT;
 use crate::generated::{
     read_field, AbilityRow, ActionPhase, Align, Bounds, Change, Connection, Cue, Easing, Edges,
-    FieldType, FieldValue, Flow, Frame, GameAction, HudPart, Kind, Node, NodeInput, Overlay, Style,
-    Transform, Transition, UiActionEvent, UiDocumentEvent, UiDocumentEventResult, UiInputEvent,
-    UiInputEventValue, UiOverlayEvent, UiPlacementEvent, UiPressEvent,
+    FieldType, FieldValue, Flow, Frame, GameAction, HudPart, Kind, List, Node, NodeInput, Overlay,
+    Style, Timeline, TimelineClock, TimelineStep, Transform, Transition, UiActionEvent,
+    UiDocumentEvent, UiDocumentEventResult, UiInputEvent, UiInputEventValue, UiOverlayEvent,
+    UiPlacementEvent, UiPressEvent, UiWindowEvent,
 };
 use crate::heroes::HEROES;
 use crate::runtime::{self, players, Interface};
@@ -31,6 +32,13 @@ const MAX_NOTICES: usize = 4;
 
 /// MAX_DISPLAY bounds the rows ability_display shows.
 const MAX_DISPLAY: usize = 64;
+
+/// INITIAL_WINDOW is how many rows a list sends before the player's renderer
+/// asks for a window of its own.
+const INITIAL_WINDOW: u32 = 50;
+
+/// MAX_WINDOW is the most rows a single list window may carry.
+const MAX_WINDOW: u32 = 256;
 
 /// Bar runs the mod's handler of a click on the game's ability bar.
 type Bar = Rc<dyn Fn(&mut dyn Any, Player, usize)>;
@@ -68,6 +76,25 @@ struct Notice {
     until: f64,
 }
 
+/// ListWindow is the slice of rows and focused key a player's renderer last
+/// requested for one list node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListWindow {
+    first: u32,
+    count: u32,
+    focus: String,
+}
+
+impl Default for ListWindow {
+    fn default() -> Self {
+        Self {
+            first: 0,
+            count: INITIAL_WINDOW,
+            focus: String::new(),
+        }
+    }
+}
+
 /// View is what the mod shows one player: its interface and its notices.
 struct View {
     player: Player,
@@ -84,6 +111,10 @@ struct View {
     routes: Vec<(String, String)>,
     /// cues are the last sounds played, which the renderer plays once each.
     cues: Vec<Cue>,
+    /// timelines are the root's active timed presentations, by id.
+    timelines: Vec<Timeline>,
+    /// windows holds the latest requested window for each list node id.
+    windows: HashMap<String, ListWindow>,
     /// bar takes clicks on the game's ability bar, while the mod asks for
     /// them.
     bar: Option<Bar>,
@@ -154,6 +185,8 @@ struct Library {
     next_notice: u64,
     /// next_cue numbers the next sound, so the renderer plays each once.
     next_cue: u32,
+    /// next_run numbers each timeline start, so restarting an id replays it.
+    next_run: u32,
     /// sheets lists the mod's style sheets, in the order the mod added them.
     sheets: Vec<String>,
     /// layer draws the chat lines over every player's interface, once the
@@ -178,6 +211,7 @@ thread_local! {
         now: 0.0,
         next_notice: 0,
         next_cue: 1,
+        next_run: 1,
         sheets: Vec::new(),
         layer: None,
         lines: HashMap::new(),
@@ -199,6 +233,7 @@ fn join() {
         acted,
         overlaid,
         placed,
+        windowed,
         forget,
         returned,
     };
@@ -313,6 +348,8 @@ impl Library {
             asks: 0,
             routes: Vec::new(),
             cues: Vec::new(),
+            timelines: Vec::new(),
+            windows: HashMap::new(),
             bar: None,
             actions: HashMap::new(),
             overlay: None,
@@ -375,9 +412,18 @@ impl Library {
             _ => Some(next),
         };
 
-        // Keep the screen the player now holds.
+        // Keep the screen the player now holds, forgetting saved windows for
+        // any list node that left the screen.
         match sent {
             Some(screen) => {
+                if let Some(view) = self.views.get_mut(&slot) {
+                    view.windows.retain(|id, _| {
+                        screen
+                            .nodes
+                            .get(id.as_str())
+                            .is_some_and(|held| held.node.kind == Kind::List)
+                    });
+                }
                 self.screens.insert(slot, screen);
                 true
             }
@@ -394,10 +440,39 @@ struct Layout<'a> {
     /// previous is the screen the player holds, whose ids and unchanged
     /// nodes the layout keeps.
     previous: Option<&'a Screen>,
+    /// windows maps each list node id to the window last requested by the
+    /// player's renderer.
+    windows: &'a HashMap<String, ListWindow>,
     /// screen is the screen being laid out.
     screen: Screen,
     /// at is the place of the element being laid out.
     at: String,
+}
+
+/// template_nodes lays out a list row's single-root template as child-first
+/// nodes whose root carries an empty id.
+fn template_nodes(template: &mut Element) -> Vec<Node> {
+    let empty = HashMap::new();
+    let mut layout = Layout {
+        previous: None,
+        windows: &empty,
+        screen: Screen::default(),
+        at: String::new(),
+    };
+    let root_id = layout.place(template);
+    layout
+        .screen
+        .order
+        .iter()
+        .filter_map(|id| {
+            let held = layout.screen.nodes.get(id)?;
+            let mut node = held.whole(id);
+            if *id == root_id {
+                node.id.clear();
+            }
+            Some(node)
+        })
+        .collect()
 }
 
 impl Layout<'_> {
@@ -448,6 +523,45 @@ impl Layout<'_> {
             self.fill(index, slot, &mut children);
         }
         self.at.truncate(own);
+
+        // Fill a list node's requested window from its pre-ordered rows.
+        if let Some(spec) = &mut element.list_spec {
+            let default_window = ListWindow::default();
+            let window = self.windows.get(id.as_ref()).unwrap_or(&default_window);
+            let total = spec.rows.len() as u32;
+            let count = window.count.min(MAX_WINDOW).min(total);
+            let first = window.first.min(total - count);
+            let rows = spec.rows.slice(first as usize, (first + count) as usize);
+            let selected =
+                if !spec.selected.is_empty() && spec.rows.index_of(&spec.selected).is_some() {
+                    spec.selected.clone()
+                } else {
+                    String::new()
+                };
+            let focus = window.focus.clone();
+            let focus_at = if !focus.is_empty() {
+                spec.rows.index_of(&focus)
+            } else {
+                None
+            };
+            let row = spec
+                .template
+                .as_mut()
+                .map(template_nodes)
+                .unwrap_or_default();
+            element.node.list = Some(Box::new(List {
+                row,
+                row_height: spec.row_height,
+                first,
+                total,
+                rows,
+                focus_style: spec.focus_style.clone(),
+                selected_style: spec.selected_style.clone(),
+                selected,
+                focus,
+                focus_at,
+            }));
+        }
 
         // A document input without on_submit is disabled, and a disabled
         // element's handlers run nothing, whoever sends its event.
@@ -541,6 +655,7 @@ fn render(
     };
     let mut layout = Layout {
         previous,
+        windows: &view.windows,
         screen,
         at: String::new(),
     };
@@ -569,7 +684,7 @@ fn render(
 
     // The root is the full-screen panel the elements hang from, and it lists
     // the parts of the game's HUD to hide, whether the cursor is free, the
-    // mod's sheets and its last sounds.
+    // mod's sheets, its last sounds and its active timelines.
     let mut game_actions: Vec<GameAction> = view.actions.keys().copied().collect();
     game_actions.sort_by_key(|action| *action as i32);
     let root = Node {
@@ -579,6 +694,7 @@ fn render(
         free_cursor_asks: view.asks,
         sheets: sheets.to_vec(),
         cues: view.cues.clone(),
+        timelines: view.timelines.clone(),
         ability_bar_presses: view.bar.is_some(),
         game_actions,
         follows_overlay: view.overlay.is_some(),
@@ -756,21 +872,43 @@ pub fn show(player: Player, root: impl Children) -> bool {
     change(player, |library, slot| library.view(slot).root = root)
 }
 
-/// hide removes the interface, the routes and the notices the mod shows
-/// player.
+/// hide removes the interface, the routes, the timelines and the notices the
+/// mod shows player. Overlay and placement follows outlive hide and end only
+/// through ignore_overlay and ignore_placement (or when the player leaves).
 pub fn hide(player: Player) -> bool {
-    LIBRARY.with(|library| {
+    let slot = player.slot();
+    let keep = LIBRARY.with(|library| {
         let mut library = library.borrow_mut();
-        library.views.remove(&player.slot());
-        library.screens.remove(&player.slot());
+        library.screens.remove(&slot);
+        let kept = library
+            .views
+            .remove(&slot)
+            .map(|view| (view.overlay, view.placement));
+        if let Some((overlay, placement)) = kept {
+            if overlay.is_some() || placement.is_some() {
+                library.keep(player);
+                let view = library.view(slot);
+                view.overlay = overlay;
+                view.placement = placement;
+                return true;
+            }
+        }
+        false
     });
-    send(
+    let sent = send(
         player,
         &Change {
             reset: true,
             ..Change::default()
         },
-    )
+    );
+    if !sent {
+        return false;
+    }
+    if keep {
+        return LIBRARY.with(|library| library.borrow_mut().draw(player));
+    }
+    true
 }
 
 /// hide_hud hides parts of the game's own HUD from player until the next
@@ -785,9 +923,10 @@ pub fn hide_hud(player: Player, parts: &[HudPart]) -> bool {
 /// true, so they can click the mod's panels, such as a pick screen; false
 /// gives the mouse back to aiming. Each call with true shows the cursor again,
 /// even when the player put it away with the game's own keys; a screen that
-/// changes without a call leaves their choice be. The game does not stop the
-/// player's shots, camera or movement while the cursor is up: a screen that
-/// must not fire a weapon blocks the buttons it takes.
+/// changes without a call leaves their choice be. Clicking one of the mod's
+/// panels goes to the panel and fires no shot; clicks outside panels still
+/// fire, and the camera and movement keep running, so a screen that must stop
+/// shots outside its panels blocks input as well.
 pub fn free_cursor(player: Player, free: bool) -> bool {
     change(player, |library, slot| {
         let view = library.view(slot);
@@ -837,13 +976,13 @@ pub fn ignore_ability_bar(player: Player) -> bool {
 }
 
 /// follow_action runs handler on the mod with each phase of action, a game
-/// action such as GameAction::Scoreboard, each time player uses it, on
-/// whichever key they bound it to: Pressed once, then Released or Cancelled
-/// once. The game still does what the action does. A press made while a
-/// stock overlay, such as chat, the shop or the escape menu, has the
-/// player's input reports nothing, and one held as such an overlay opens is
-/// cancelled. Actions reach the mod only while its screen holds the player's
-/// HUD.
+/// action such as GameAction::Scoreboard or GameAction::ExtraInfo, each time
+/// player uses it, on whichever key they bound it to: Pressed once, then
+/// Released or Cancelled once. The game still does what the action does. A
+/// press made while a stock overlay, such as chat, the shop or the escape
+/// menu, has the player's input reports nothing, and one held as such an
+/// overlay opens is cancelled. Actions reach the mod only while its screen
+/// holds the player's HUD.
 pub fn follow_action<M: 'static>(
     player: Player,
     action: GameAction,
@@ -1024,26 +1163,65 @@ pub fn toast_for(player: Player, text: impl Into<String>, seconds: f64) -> bool 
 /// only its start. It plays with the next screen the player reads, and not at
 /// all if the player reads it only after the mod's next few sounds.
 pub fn sound(player: Player, sound: &str, seconds: f32) -> bool {
-    sound_after(player, sound, 0.0, seconds)
-}
-
-/// sound_after plays sound as sound does, delay seconds after the player's
-/// game reads it, so one draw can time a run of sounds, such as a wheel's
-/// ticks. It does not play if the mod clears its interface first.
-pub fn sound_after(player: Player, sound: &str, delay: f32, seconds: f32) -> bool {
     // Add the sound, keeping only the newest few.
     change(player, |library, slot| {
         let cue = Cue {
             number: library.next_cue,
             sound: sound.to_owned(),
             seconds,
-            delay,
         };
         library.next_cue += 1;
         let cues = &mut library.view(slot).cues;
         cues.push(cue);
         let over = cues.len().saturating_sub(MAX_CUES);
         cues.drain(..over);
+    })
+}
+
+/// play_timeline starts or restarts the timed presentation named id on
+/// player's screen, running on clock through steps. Starting id again raises
+/// its run counter so the renderer replays it from the beginning.
+pub fn play_timeline(
+    player: Player,
+    id: &str,
+    clock: TimelineClock,
+    steps: &[TimelineStep],
+) -> bool {
+    change(player, |library, slot| {
+        let run = library.next_run;
+        library.next_run += 1;
+        let timeline = Timeline {
+            id: id.to_owned(),
+            run,
+            clock,
+            steps: steps.to_vec(),
+        };
+        let timelines = &mut library.view(slot).timelines;
+        if let Some(existing) = timelines.iter_mut().find(|held| held.id == id) {
+            *existing = timeline;
+        } else {
+            timelines.push(timeline);
+        }
+    })
+}
+
+/// cancel_timeline removes the timeline named id from player's screen,
+/// clearing the looks it set and playing no further steps. It returns true
+/// without drawing when no timeline with that id is active.
+pub fn cancel_timeline(player: Player, id: &str) -> bool {
+    join();
+    LIBRARY.with(|library| {
+        let mut library = library.borrow_mut();
+        let slot = player.slot();
+        let Some(view) = library.views.get_mut(&slot) else {
+            return true;
+        };
+        let before = view.timelines.len();
+        view.timelines.retain(|held| held.id != id);
+        if view.timelines.len() == before {
+            return true;
+        }
+        library.draw(player)
     })
 }
 
@@ -1055,14 +1233,21 @@ fn handlers(slot: i32, node: &str) -> Option<Handlers> {
     })
 }
 
-/// press runs on the mod the handler of the button the player pressed, or of
-/// the layout whose script sent a press with an action.
+/// press runs on the mod the handler of the button the player pressed, a
+/// bound panel of a layout, or the layout's script action handler.
 pub(crate) fn press(m: &mut dyn Any, event: &UiPressEvent) {
-    // A press with an action came from a layout's script, not a button.
+    // A press with an action came from a bound layout panel or a layout's
+    // script, not a button.
     let (player, slot) = (event.player, event.player.slot());
     if !event.action.is_empty() {
-        if let Some(action) = handlers(slot, &event.node).and_then(|held| held.action) {
-            action(m, player, &event.action, &event.payload);
+        if let Some(held) = handlers(slot, &event.node) {
+            if let Some(press) = held.bound.get(&event.action) {
+                press.run(m, player);
+                return;
+            }
+            if let Some(action) = held.action {
+                action(m, player, &event.action, &event.payload);
+            }
         }
         return;
     }
@@ -1089,8 +1274,8 @@ fn ability_slot(node: &str) -> Option<usize> {
     }
 }
 
-/// changed runs on the mod the handler of the input the player changed, with
-/// its value as the host checked it.
+/// changed runs on the mod the handler of the input or list the player
+/// changed, with its value as the host checked it.
 pub(crate) fn changed(m: &mut dyn Any, event: &UiInputEvent) {
     // Find the input's handlers on the screen the player holds.
     let player = event.player;
@@ -1125,6 +1310,26 @@ pub(crate) fn changed(m: &mut dyn Any, event: &UiInputEvent) {
                 wheel: Some(run), ..
             },
         ) => run(m, player, wheel),
+        (Some(UiInputEventValue::Range(range)), held) => {
+            if range.phase == ActionPhase::Moved {
+                if let Some(run) = held.range_move {
+                    run(m, player, &range.values);
+                }
+                return;
+            }
+            if range.phase == ActionPhase::Unknown {
+                return;
+            }
+            if let Some(run) = held.range_hold {
+                run(m, player, &range.handle, range.phase);
+            }
+            if range.phase == ActionPhase::Released {
+                if let Some(run) = held.range_change {
+                    run(m, player, &range.values);
+                }
+            }
+        }
+        (Some(UiInputEventValue::Row(key)), Handlers { row: Some(run), .. }) => run(m, player, key),
         _ => {}
     }
 }
@@ -1156,7 +1361,9 @@ pub(crate) fn submitted(m: &mut dyn Any, event: &UiDocumentEvent) {
 
 /// acted runs on the mod the handler of the game action the player used.
 pub(crate) fn acted(m: &mut dyn Any, event: &UiActionEvent) {
-    if event.action == GameAction::Unknown || event.phase == ActionPhase::Unknown {
+    if event.action == GameAction::Unknown
+        || matches!(event.phase, ActionPhase::Unknown | ActionPhase::Moved)
+    {
         return;
     }
     let handler = LIBRARY.with(|library| {
@@ -1272,13 +1479,44 @@ pub(crate) fn tick(m: &mut dyn Any, seconds: f64) {
     });
 }
 
+/// windowed answers a renderer's request for a list's window of rows,
+/// redrawing only that list node. A request for a node that is not a list on
+/// the player's current screen is ignored.
+pub(crate) fn windowed(_m: &mut dyn Any, event: &UiWindowEvent) {
+    LIBRARY.with(|library| {
+        let mut library = library.borrow_mut();
+        let slot = event.player.slot();
+        let is_list = library
+            .screens
+            .get(&slot)
+            .and_then(|screen| screen.nodes.get(event.node.as_str()))
+            .is_some_and(|held| held.node.kind == Kind::List);
+        if !is_list {
+            return;
+        }
+        let window = ListWindow {
+            first: event.first,
+            count: event.count.min(MAX_WINDOW),
+            focus: event.focus.clone(),
+        };
+        if let Some(view) = library.views.get_mut(&slot) {
+            view.windows.insert(event.node.clone(), window);
+        } else {
+            return;
+        }
+        library.draw(event.player);
+    });
+}
+
 /// returned sends a returning player their whole interface, which their
 /// client lost while they were away.
 pub(crate) fn returned(_m: &mut dyn Any, player: Player) {
     LIBRARY.with(|library| {
         let mut library = library.borrow_mut();
-        if library.views.contains_key(&player.slot()) {
-            library.screens.remove(&player.slot());
+        let slot = player.slot();
+        if let Some(view) = library.views.get_mut(&slot) {
+            view.windows.clear();
+            library.screens.remove(&slot);
             library.draw(player);
         }
     });

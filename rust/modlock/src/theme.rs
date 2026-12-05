@@ -72,6 +72,14 @@ pub const PLATE: u32 = 0x1516_11ff;
 pub const RAISED: u32 = 0x1e1f_19ff;
 /// LIT is offWhite at 13%: a hovered or joined row.
 pub const LIT: u32 = 0x2b2a_24ff;
+/// CHOSEN is the accent at 35% on the backdrop: a chosen chip's fill.
+pub const CHOSEN: u32 = 0x6031_2cff;
+/// DANGER_EDGE is the danger tone at half strength on the backdrop: a danger
+/// action's edge.
+pub const DANGER_EDGE: u32 = 0x8527_0bff;
+/// DANGER_WASH is the danger tone at 20% on the backdrop: a hovered danger
+/// action's fill.
+pub const DANGER_WASH: u32 = 0x3c17_0aff;
 /// WHITE is the full-strength fill of a lit primary button.
 pub const WHITE: u32 = 0xffff_ffff;
 /// CLEAR is no fill or border, where a state turns one off.

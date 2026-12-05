@@ -24,10 +24,16 @@
 //! Each component is a function marked #[component], so a mod writes it as a
 //! tag, by its path, with the function's parameters as the tag's attributes.
 
+use std::any::Any;
+use std::rc::Rc;
+
 use crate::generated::{Align, Edges, Face, Flow, Overflow, Style, Transform, Transition};
 use crate::heroes::HEROES;
 use crate::theme::{self, PipShape, Role};
-use crate::ui::{button, component, panel, ui, Element, Press, FILL, FIT};
+use crate::ui::{
+    button, component, label, panel, px, slot_of, ui, Children, Element, Press, SlotOf, FILL, FIT,
+};
+use crate::Player;
 
 /// arriving returns style set to ease in from slightly smaller, from the
 /// members of from, and to fade out as it goes, over a quarter second, with
@@ -363,6 +369,8 @@ pub fn action(
     primary: bool,
     /// quiet marks an action that should not draw the eye.
     quiet: bool,
+    /// danger marks an action that ends or leaves something.
+    danger: bool,
     /// disabled dims the action, which then takes no presses.
     disabled: bool,
     /// on_press runs with the player who pressed the action, as a button's
@@ -376,10 +384,22 @@ pub fn action(
         background,
         ..Style::default()
     };
-    let (idle, hover, color) = match (primary, quiet) {
-        (true, _) => (fill(theme::TEXT), fill(theme::WHITE), theme::INK),
-        (false, true) => (fill(theme::CLEAR), fill(theme::RAISED), theme::QUIET),
-        (false, false) => (
+    let (idle, hover, color) = match (primary, quiet, danger) {
+        (true, _, _) => (fill(theme::TEXT), fill(theme::WHITE), theme::INK),
+        (false, true, _) => (fill(theme::CLEAR), fill(theme::RAISED), theme::QUIET),
+        (false, false, true) => (
+            Style {
+                border_width: 1.0,
+                border_color: theme::DANGER_EDGE,
+                ..fill(theme::RAISED)
+            },
+            Style {
+                border_color: theme::DANGER,
+                ..fill(theme::DANGER_WASH)
+            },
+            theme::DANGER,
+        ),
+        (false, false, false) => (
             Style {
                 border_width: 1.0,
                 border_color: theme::FAINT,
@@ -430,6 +450,588 @@ pub fn action(
         />
     };
     held.style(own.merge(style)).child(reads).into()
+}
+
+/// Select runs a tab or chip selection handler on the mod with the chosen
+/// index.
+type Select = Rc<dyn Fn(&mut dyn Any, Player, usize)>;
+
+/// Step runs a stepper handler on the mod with -1 or 1.
+type Step = Rc<dyn Fn(&mut dyn Any, Player, i32)>;
+
+/// Toggled runs a switch handler on the mod with the next boolean state.
+type Toggled = Rc<dyn Fn(&mut dyn Any, Player, bool)>;
+
+/// control is the button every choice control draws: the kit's hover and
+/// press sounds, and a transition to its hover look. Its box stays the same
+/// size in every state, so neighbors never move under the pointer.
+fn control(
+    style: Style,
+    hover: Option<Style>,
+    on_press: Option<Press>,
+    children: impl Children,
+) -> Element {
+    let own = Style {
+        transition: Some(Transition {
+            seconds: theme::HOVER_SECONDS,
+            ..Transition::default()
+        }),
+        ..Style::default()
+    }
+    .merge(style);
+    let mut held = button()
+        .style(own)
+        .hover_sound(theme::HOVER_SOUND)
+        .sound(theme::PRESS_SOUND);
+    if let Some(hover) = hover {
+        held = held.hover(hover);
+    }
+    if let Some(on_press) = on_press {
+        held = held.on_press(on_press);
+    }
+    held.child(children).into()
+}
+
+/// control_text is a choice control's centered one-line text.
+fn control_text(text: impl Into<String>, color: u32, block: bool) -> Element {
+    label()
+        .text(text)
+        .style(Style {
+            face: if block { Face::Block } else { Face::Body },
+            font_size: if block { 15.0 } else { 16.0 },
+            uppercase: block,
+            letter_spacing: if block { 1.0 } else { 0.0 },
+            color,
+            horizontal_align: Align::Center,
+            vertical_align: Align::Center,
+            no_wrap: true,
+            ..Style::default()
+        })
+        .into()
+}
+
+/// keyed attaches key to element when key is non-empty.
+fn keyed(element: Element, key: String) -> Element {
+    if key.is_empty() {
+        element
+    } else {
+        element.key(key)
+    }
+}
+
+/// tabs is a row of equal tabs across its width, each a name over a rule:
+/// the selected tab's name lit over an accent rule, the rest quiet over a
+/// hairline.
+pub fn tabs() -> Tabs {
+    Tabs::default()
+}
+
+/// Tabs configures a [`tabs`] control.
+#[derive(Clone, Default)]
+pub struct Tabs {
+    key: String,
+    tabs: Vec<String>,
+    selected: usize,
+    on_select: Option<Select>,
+    style: Style,
+}
+
+impl Tabs {
+    /// key keeps the control's node in a list while the list changes.
+    pub fn key(mut self, key: impl ToString) -> Self {
+        self.key = key.to_string();
+        self
+    }
+
+    /// tabs sets the pages' names, in order.
+    pub fn tabs<T: Into<String>>(mut self, tabs: impl IntoIterator<Item = T>) -> Self {
+        self.tabs = tabs.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// selected is the index of the page the screen shows.
+    pub fn selected(mut self, index: usize) -> Self {
+        self.selected = index;
+        self
+    }
+
+    /// on_select runs handler on the mod with the player and the index of
+    /// the tab they pressed.
+    pub fn on_select<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, usize) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |m, player, index| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, index);
+            }
+        }));
+        self
+    }
+
+    /// style is drawn over the tabs row's style.
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+}
+
+impl From<Tabs> for Element {
+    fn from(component: Tabs) -> Self {
+        let Tabs {
+            key,
+            tabs,
+            selected,
+            on_select,
+            style,
+        } = component;
+        let items: Vec<Element> = tabs
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let on = index == selected;
+                let hover = (!on).then(|| Style {
+                    background: theme::RAISED,
+                    ..Style::default()
+                });
+                let press = on_select.as_ref().map(|run| {
+                    let run = run.clone();
+                    Press::from_erased(move |m, player| run(m, player, index))
+                });
+                let heading = panel()
+                    .style(Style {
+                        width: Some(FILL),
+                        height: Some(px(theme::CONTROL + 5.0)),
+                        ..Style::default()
+                    })
+                    .child(control_text(
+                        name,
+                        if on { theme::TEXT } else { theme::QUIET },
+                        true,
+                    ));
+                let rule = panel().style(Style {
+                    width: Some(FILL),
+                    height: Some(px(3.0)),
+                    background: if on { theme::ACCENT } else { theme::HAIRLINE },
+                    ..Style::default()
+                });
+                control(
+                    Style {
+                        flow: Flow::Down,
+                        width: Some(FILL),
+                        height: Some(px(theme::CONTROL + 8.0)),
+                        ..Style::default()
+                    },
+                    hover,
+                    press,
+                    vec![Element::from(heading), Element::from(rule)],
+                )
+            })
+            .collect();
+        let own = Style {
+            flow: Flow::Right,
+            width: Some(FILL),
+            ..Style::default()
+        }
+        .merge(style);
+        keyed(panel().style(own).child(items).into(), key)
+    }
+}
+
+impl Children for Tabs {
+    fn slot(self) -> SlotOf {
+        slot_of(self.into())
+    }
+}
+
+/// chips is a row of outlined options whose chosen one fills with the accent
+/// at 35% under an accent edge, and the rest light as the pointer enters.
+pub fn chips() -> Chips {
+    Chips::default()
+}
+
+/// Chips configures a [`chips`] control.
+#[derive(Clone, Default)]
+pub struct Chips {
+    key: String,
+    options: Vec<String>,
+    selected: Option<usize>,
+    on_select: Option<Select>,
+    style: Style,
+}
+
+impl Chips {
+    /// key keeps the control's node in a list while the list changes.
+    pub fn key(mut self, key: impl ToString) -> Self {
+        self.key = key.to_string();
+        self
+    }
+
+    /// options sets the option names, in order.
+    pub fn options<T: Into<String>>(mut self, options: impl IntoIterator<Item = T>) -> Self {
+        self.options = options.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// selected is the index of the chosen option, or None for no selection.
+    pub fn selected(mut self, index: impl Into<Option<usize>>) -> Self {
+        self.selected = index.into();
+        self
+    }
+
+    /// on_select runs handler on the mod with the player and the index of
+    /// the chip they pressed.
+    pub fn on_select<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, usize) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |m, player, index| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, index);
+            }
+        }));
+        self
+    }
+
+    /// style is drawn over the chips row's style.
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+}
+
+impl From<Chips> for Element {
+    fn from(component: Chips) -> Self {
+        let Chips {
+            key,
+            options,
+            selected,
+            on_select,
+            style,
+        } = component;
+        let len = options.len();
+        let items: Vec<Element> = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let on = selected == Some(index);
+                let hover = (!on).then(|| Style {
+                    background: theme::RAISED,
+                    border_color: theme::FAINT,
+                    ..Style::default()
+                });
+                let press = on_select.as_ref().map(|run| {
+                    let run = run.clone();
+                    Press::from_erased(move |m, player| run(m, player, index))
+                });
+                let right = if index + 1 == len { 0.0 } else { 8.0 };
+                control(
+                    Style {
+                        height: Some(px(theme::CONTROL)),
+                        padding: Some([0, 12].into()),
+                        margin: Some([0.0, right, 0.0, 0.0].into()),
+                        border_radius: theme::RADIUS,
+                        border_width: 1.0,
+                        border_color: if on { theme::ACCENT } else { theme::HAIRLINE },
+                        background: if on { theme::CHOSEN } else { theme::CLEAR },
+                        ..Style::default()
+                    },
+                    hover,
+                    press,
+                    control_text(name, theme::TEXT, false),
+                )
+            })
+            .collect();
+        let own = Style {
+            flow: Flow::Right,
+            ..Style::default()
+        }
+        .merge(style);
+        keyed(panel().style(own).child(items).into(), key)
+    }
+}
+
+impl Children for Chips {
+    fn slot(self) -> SlotOf {
+        slot_of(self.into())
+    }
+}
+
+/// stepper is a value between two arrows, each a full control square, so a
+/// player steps through a list without a menu. It fills its width unless its
+/// style says otherwise.
+pub fn stepper() -> Stepper {
+    Stepper::default()
+}
+
+/// Stepper configures a [`stepper`] control.
+#[derive(Clone, Default)]
+pub struct Stepper {
+    key: String,
+    value: String,
+    on_step: Option<Step>,
+    style: Style,
+}
+
+impl Stepper {
+    /// key keeps the control's node in a list while the list changes.
+    pub fn key(mut self, key: impl ToString) -> Self {
+        self.key = key.to_string();
+        self
+    }
+
+    /// value is the current value's name.
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+
+    /// on_step runs handler on the mod with -1 for the left arrow and 1 for
+    /// the right.
+    pub fn on_step<M: 'static>(mut self, handler: impl Fn(&mut M, Player, i32) + 'static) -> Self {
+        self.on_step = Some(Rc::new(move |m, player, step| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, step);
+            }
+        }));
+        self
+    }
+
+    /// style is drawn over the stepper's style.
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+}
+
+impl From<Stepper> for Element {
+    fn from(component: Stepper) -> Self {
+        let Stepper {
+            key,
+            value,
+            on_step,
+            style,
+        } = component;
+        let arrow = |glyph: &str, step: i32| {
+            let press = on_step.as_ref().map(|run| {
+                let run = run.clone();
+                Press::from_erased(move |m, player| run(m, player, step))
+            });
+            control(
+                Style {
+                    width: Some(px(theme::CONTROL)),
+                    height: Some(px(theme::CONTROL)),
+                    background: theme::RAISED,
+                    border_radius: theme::RADIUS,
+                    ..Style::default()
+                },
+                Some(Style {
+                    background: theme::LIT,
+                    ..Style::default()
+                }),
+                press,
+                label().text(glyph).style(Style {
+                    font_size: 30.0,
+                    bold: true,
+                    color: theme::TEXT,
+                    horizontal_align: Align::Center,
+                    vertical_align: Align::Center,
+                    margin: Some([0, 0, 3, 0].into()),
+                    ..Style::default()
+                }),
+            )
+        };
+        let center: Element = panel()
+            .style(Style {
+                width: Some(FILL),
+                height: Some(px(theme::CONTROL)),
+                margin: Some([0, 4].into()),
+                background: theme::PLATE,
+                border_radius: theme::RADIUS,
+                border_width: 1.0,
+                border_color: theme::HAIRLINE,
+                ..Style::default()
+            })
+            .child(control_text(value, theme::TEXT, false))
+            .into();
+        let own = Style {
+            flow: Flow::Right,
+            width: Some(FILL),
+            ..Style::default()
+        }
+        .merge(style);
+        keyed(
+            panel()
+                .style(own)
+                .child(vec![arrow("‹", -1), center, arrow("›", 1)])
+                .into(),
+            key,
+        )
+    }
+}
+
+impl Children for Stepper {
+    fn slot(self) -> SlotOf {
+        slot_of(self.into())
+    }
+}
+
+/// switch is a track whose knob sits right on an accent fill when on and
+/// left on a lit fill when off, beside the setting's name.
+pub fn switch() -> Switch {
+    Switch::default()
+}
+
+/// Switch configures a [`switch`] control.
+#[derive(Clone, Default)]
+pub struct Switch {
+    key: String,
+    on: bool,
+    text: String,
+    children: Vec<Element>,
+    on_toggle: Option<Toggled>,
+    style: Style,
+}
+
+impl Switch {
+    /// key keeps the control's node in a list while the list changes.
+    pub fn key(mut self, key: impl ToString) -> Self {
+        self.key = key.to_string();
+        self
+    }
+
+    /// on is whether the switch is turned on.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = on;
+        self
+    }
+
+    /// text names the setting beside the switch.
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    /// child adds label content beside the switch.
+    pub fn child(mut self, children: impl Children) -> Self {
+        self.children.extend(crate::ui::elements(children));
+        self
+    }
+
+    /// on_toggle runs handler on the mod with the player and the state a
+    /// press asks for (`!on`).
+    pub fn on_toggle<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, bool) + 'static,
+    ) -> Self {
+        self.on_toggle = Some(Rc::new(move |m, player, next| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, next);
+            }
+        }));
+        self
+    }
+
+    /// style is drawn over the switch's style.
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+}
+
+impl From<Switch> for Element {
+    fn from(component: Switch) -> Self {
+        let Switch {
+            key,
+            on,
+            text,
+            mut children,
+            on_toggle,
+            style,
+        } = component;
+        let press = on_toggle.map(|run| {
+            let next = !on;
+            Press::from_erased(move |m, player| run(m, player, next))
+        });
+        let knob = panel().style(Style {
+            width: Some(px(14.0)),
+            height: Some(px(14.0)),
+            margin: Some(3.into()),
+            border_radius: 7.0,
+            horizontal_align: if on { Align::End } else { Align::Start },
+            background: if on { theme::ON_ACCENT } else { theme::QUIET },
+            ..Style::default()
+        });
+        let track: Element = panel()
+            .style(Style {
+                width: Some(px(36.0)),
+                height: Some(px(20.0)),
+                vertical_align: Align::Center,
+                border_radius: 10.0,
+                background: if on { theme::ACCENT } else { theme::LIT },
+                transition: Some(Transition {
+                    seconds: theme::HOVER_SECONDS,
+                    ..Transition::default()
+                }),
+                ..Style::default()
+            })
+            .child(knob)
+            .into();
+        let label_color = if on { theme::TEXT } else { theme::QUIET };
+        let label_style = Style {
+            font_size: 16.0,
+            color: label_color,
+            ..Style::default()
+        };
+        let caption = if !children.is_empty() {
+            if children.len() == 1
+                && children[0].node.kind == crate::generated::Kind::Label
+                && children[0].node.style == Style::default()
+            {
+                children[0].node.style = label_style;
+            }
+            Some(
+                panel()
+                    .style(Style {
+                        vertical_align: Align::Center,
+                        margin: Some([0, 0, 0, 8].into()),
+                        ..Style::default()
+                    })
+                    .child(children)
+                    .into(),
+            )
+        } else if !text.is_empty() {
+            Some(
+                panel()
+                    .style(Style {
+                        vertical_align: Align::Center,
+                        margin: Some([0, 0, 0, 8].into()),
+                        ..Style::default()
+                    })
+                    .child(label().text(text).style(label_style))
+                    .into(),
+            )
+        } else {
+            None
+        };
+        let mut parts = vec![track];
+        if let Some(caption) = caption {
+            parts.push(caption);
+        }
+        let own = Style {
+            flow: Flow::Right,
+            height: Some(px(theme::ROW_CONTROL)),
+            ..Style::default()
+        }
+        .merge(style);
+        keyed(control(own, None, press, parts), key)
+    }
+}
+
+impl Children for Switch {
+    fn slot(self) -> SlotOf {
+        slot_of(self.into())
+    }
 }
 
 /// top_strip is the top block of an arena HUD: a heading in spaced capitals,

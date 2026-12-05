@@ -56,7 +56,7 @@ pub fn ui(input: TokenStream) -> TokenStream {
 
 /// ELEMENTS are the elements of modlock::ui, which a tag names without a
 /// path. Any other tag is a component, named as the mod's code names it.
-const ELEMENTS: [&str; 15] = [
+const ELEMENTS: [&str; 17] = [
     "panel",
     "label",
     "image",
@@ -65,9 +65,11 @@ const ELEMENTS: [&str; 15] = [
     "avatar",
     "entry",
     "slider",
+    "range",
     "toggle",
     "dropdown",
     "layout",
+    "list",
     "menu",
     "menu_close",
     "document_input",
@@ -292,11 +294,13 @@ fn members(braces: &Group) -> Option<TokenStream> {
 
 /// MEMBERED maps each attribute that takes members between two pairs of
 /// braces to the type it takes.
-const MEMBERED: [(&str, &str); 6] = [
+const MEMBERED: [(&str, &str); 8] = [
     ("style", "::modlock::Style"),
     ("hover", "::modlock::Style"),
     ("enter", "::modlock::Style"),
     ("exit", "::modlock::Style"),
+    ("focus_style", "::modlock::Style"),
+    ("selected_style", "::modlock::Style"),
     ("cycle", "::modlock::Cycle"),
     ("clock", "::modlock::Clock"),
 ];
@@ -309,7 +313,7 @@ fn filled(attribute: &Ident, members: TokenStream) -> Result<TokenStream, Refusa
     let named = attribute.to_string();
     let Some((_, held)) = MEMBERED.iter().find(|(name, _)| *name == named) else {
         let why = "this attribute takes no members between two pairs of braces; \
-                   style, hover, enter, exit, cycle and clock do";
+                   style, hover, enter, exit, focus_style, selected_style, cycle and clock do";
         return Err(Refusal {
             at: attribute.span(),
             why,
