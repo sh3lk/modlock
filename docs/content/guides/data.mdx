@@ -15,7 +15,8 @@ returns every value as text, including numbers and switches. Bots always get
 the default value.
 
 In TypeScript, use `settingOn` and `settingNumber` to convert the text. Go
-provides `SettingOn` and `SettingNumber`.
+provides `SettingOn` and `SettingNumber`, and Rust provides `setting_on` and
+`setting_number`.
 
 In Luau and Python, compare the
 value with `"true"` or parse it as a number. The example reads three settings
@@ -296,6 +297,14 @@ command("top", |_: &mut Hello, player: Player| {
 <Only lang="python">
 
 Pass optional arguments by keyword.
+
+</Only>
+
+<Only lang="rust">
+
+Rust spells these calls in `snake_case`, takes a `ScoreReport`, a
+`MatchReport` or a `BoardQuery` in place of the board and its options, and hands
+`done` a `Result`.
 
 </Only>
 

@@ -57,10 +57,19 @@ live = modlock.PlayerControllers.of(player=modlock.Player(3), stream="live")
 live := &mod.PlayerControllers{Player: 3, Stream: mod.ControllerStreamLive}
 ```
 
+```rust
+let live = PlayerControllers {
+    player: Player::of(3),
+    stream: ControllerStream::Live,
+    ..Default::default()
+};
+```
+
 </Samples>
 
-In Go, a keyed struct literal already leaves the other fields at zero. You can
-test game rules that do not call into the game with plain `go test`, as the
+In Go, a keyed struct literal already leaves the other fields at zero, and
+Rust's `..Default::default()` works the same way. You can test game rules that
+do not call into the game with plain `go test` (or `cargo test` in Rust), as the
 [`race`](https://github.com/paralin/modlock/tree/master/examples/race) example
 does.
 
@@ -73,13 +82,16 @@ seats bots with `addBot`, plays a round, checks the result and logs PASS or
 FAIL before calling `serverCommand('quit')`. Start it with `modlock play --
 probe` from the example directory.
 
-In TypeScript, use `ProbeRun` for a test with several steps. On each frame,
-call `tick` with the time in seconds, the current step's label and a
+In TypeScript and Rust, use `ProbeRun` for a test with several steps. On each
+frame, call `tick` with the time in seconds, the current step's label and a
 function that checks whether the step is complete. Return `true` to advance,
 `false` to wait another frame or an error string to fail the test.
 
 `ProbeRun` logs each step once and fails the test if it times out. Before
-quitting, it logs `<name> probe PASS` or `FAIL`.
+quitting, it logs `<name> probe PASS` or `FAIL`. In Rust, a check that may
+answer all three returns a `Check`: `Pass`, `Fail` with the message, or `Wait`.
+
+<Samples>
 
 ```ts
 const run = new ProbeRun('Duel', 120)
@@ -87,6 +99,16 @@ onFrame((frame) => {
   run.tick(frame.timeSeconds, 'two fighters', () => fighters() >= 2)
 })
 ```
+
+```rust
+// In the mod: run: ProbeRun::new("Duel", 120.0)
+fn frame(&mut self, event: &FrameEvent) {
+    let fighters = self.fighters.len();
+    self.run.tick(event.time_seconds, "two fighters", || fighters >= 2);
+}
+```
+
+</Samples>
 
 A probe that seats a full server of bots also shows whether the mod keeps
 within its [frame budget](/performance/frame-budget).

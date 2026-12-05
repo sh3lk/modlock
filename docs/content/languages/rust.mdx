@@ -100,19 +100,30 @@ fn draw(player: Player) {
 }
 ```
 
-`show` sends the player only the nodes that changed. The
+`show` sends the player only the nodes that changed. Alongside panels, labels,
+buttons and inputs, `modlock::ui` provides `<range>` for multi-handle tracks,
+`<list>` for virtualized scrolling lists backed by pre-ordered `Rows` of
+`ListRow` values, and `<layout>` `bind` / `bindings` (built with `PanelBinding`
+/ `binding()`) to update named Panorama panels without custom scripts.
+`play_timeline` and `cancel_timeline` drive timed presentations of styles,
+classes and sounds on a player's screen, while `sound` plays a single cue
+immediately.
+
+The
 [`modlock::hud`](https://github.com/paralin/modlock/tree/master/rust/modlock/src/hud.rs)
-module has the HUD's parts as tags, such as `<hud::top_strip>` and
-`<hud::roster>`, and `modlock::theme` their colors and sizes. A
-`<hud::roster>` holds `<hud::row>` tags and draws nothing without one, and
-`hud::roster_key(rows)` returns what a roster of those rows shows, to draw it
-again only when that changes.
+module has the HUD's parts as tags, including `<hud::top_strip>`,
+`<hud::roster>`, `<hud::action>` (with `primary`, `quiet` and `danger`
+variants), and the choice controls `<hud::tabs>`, `<hud::chips>`,
+`<hud::stepper>` and `<hud::switch>`, with `modlock::theme` holding their
+colors and sizes. A `<hud::roster>` holds `<hud::row>` tags and draws nothing
+without one, and `hud::roster_key(rows)` returns what a roster of those rows
+shows, to draw it again only when that changes.
 
 A component may return an `Option<Element>`, and draws nothing for `None`. It
 is then a child of an element or what `show` takes, but not the one tag of a
 `ui!`. `show` takes an element or a list of them, such as an `Option`, and
 with none it clears the mod's elements alone, where `hide` also removes the
-routes and the notices:
+routes, timelines and notices:
 
 ```rust
 #[component]
@@ -169,13 +180,20 @@ console::changelevel().run(&["street_test"]);
 The helpers the TypeScript library has are in the crate under the same names
 in `snake_case`: vectors add and scale with `+` and `*`, and `format`,
 `rotation`, `curve`, `camera`, `persist`, `dropper`, `racegate` and
-`frame_clock` are modules. `Cast`, `Puppet`, `Strays`, `Stragglers`, `Hook` and
-`ProbeRun` are types, and `ground`, `load_spot`, `restore_hero`,
-`replay_damage`, `report_score`, `show_chat_lines` and `pawns` functions.
-`set_pawn_cache(false)` turns off the per-event pawn read.
-The crate has no `hideHudForAll`, `sweepStragglers`, `findTitled`,
-`rosterBottom` or `useDenseUiRecords`, and its roster takes rows alone,
-without groups.
+`frame_clock` are modules. `Cast`, `Puppet`, `Strays`, `Stragglers`, `Hook`,
+`ProbeRun`, `SurfaceTracker` and `EntityCamera` are types, and `ground`,
+`nearest_surface`, `load_spot`, `restore_hero`, `replay_damage`,
+`report_score`, `show_chat_lines`, `show_speakers`, `hide_cues`, `pawns`,
+`task`, `late`, `query_convar_later`, `preferred_hero_later` and `hero_of` are
+functions. On `Player`, `open_entity_camera` and `move_entity_camera` drive a
+6-DOF camera (also wrapped by `entity_camera`), and `step_movement` and
+`step_state` hand a hero to a step module. `set_pawn_cache(false)` turns off
+the per-event pawn read.
+
+The crate has no `hide_hud_for_all`, `worker` (the host runs QuickJS workers
+only), `sweep_stragglers`, `find_titled`, `roster_bottom` or
+`use_dense_ui_records`, and `hud::roster` takes rows alone, without `groups`
+or columns.
 
 The [`hello-rust`](https://github.com/paralin/modlock/tree/master/examples/hello-rust),
 [`hero-build-rust`](https://github.com/paralin/modlock/tree/master/examples/hero-build-rust),

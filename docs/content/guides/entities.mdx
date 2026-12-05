@@ -8,11 +8,12 @@ Heroes, buildings and many other objects in Deadlock are entities.
 You
 can change a hero's health by writing to a field on an existing entity,
 or [spawn a Guardian](#create-entities-and-send-inputs) and change its
-appearance by sending it inputs. Both examples work in all four languages.
+appearance by sending it inputs. Both examples work in all five languages.
 
 For typed classes, see the guides for [Luau](/languages/luau#typed-entities),
-[Python](/languages/python#typed-entities-and-the-console) and
-[Go](/languages/go#typed-entities-and-the-console).
+[Python](/languages/python#typed-entities-and-the-console),
+[Go](/languages/go#typed-entities-and-the-console) and
+[Rust](/languages/rust#typed-entities-and-the-console).
 
 ## Read and write fields
 
@@ -53,6 +54,12 @@ The Go sample writes `int64(500)`, because Go's `WriteField` takes only a
 `bool`, `float64`, `int64`, `string` or `*mod.Vector`. You pass an integer as
 an `int64` even when the field is narrower, as the 32-bit `m_iHealth` is. A
 plain `500` is an `int`, and `WriteField` returns an error for it.
+
+The Rust sample writes `FieldValue::Number(500.0)` because Rust's `write_field`
+takes a `FieldValue`: a `Boolean`, a `Number`, an `Integer`, a `Text` or a
+`Vector`. Rust spells each call in `snake_case`, and a name that is a Rust
+keyword takes `r#`, as `FieldWrite`'s `r#type` and a world object's `r#move`
+do.
 
 A `handle` field can name no entity, such as the hook's victim while the hook
 holds nobody. `readField` then answers `undefined` in TypeScript, `nil` in Luau
@@ -216,6 +223,7 @@ getters and setters for every field except strings. The examples below add
 50 health to a pawn.
 
 In Go, omit the `m_` prefix. For inherited fields, convert the entity to the declaring class first.
+In Rust, each field is a method under the game's own name, such as `m_iHealth()`, with a `get` and a `set`.
 
 <Samples>
 
@@ -390,7 +398,8 @@ You must match the input type listed in `entities.json`. For example,
 `Alpha` accepts the integer `128`, but the game won't convert the string
 `"128"` to a number. For `Color`, use
 `0xRRGGBBAA`. In Go, use `int32` for integers, `float32` for numbers and
-`uint32` for colors.
+`uint32` for colors. In Rust, `EntityValue` names the type:
+`Integer`, `Number` or `Color`.
 
 If the server doesn't recognize the designer name, `createEntity` won't
 return an entity. If the entity exists but doesn't support the requested
@@ -423,7 +432,9 @@ instance of the entity's class with a method for each input.
 
 In Go, call `Create` on the value for the designer name, such as
 `entity.NpcTrooperBoss`. Pass the options and a struct containing the spawn
-keys.
+keys. In Rust, each designer name is a function, such as
+`entity::npc_trooper_boss()`, whose `create` takes the options and whose
+`create_with` also sets the keys in a closure:
 
 <Samples>
 
@@ -492,6 +503,11 @@ if let Some(guardian) = guardian {
 ```
 
 </Samples>
+
+In Rust each input method has a pair named with `_by`, such as
+`guardian.input_Alpha_by(128, pawn.entity)`, that takes after the input's value
+its activator: the handle of the entity that caused the input, which
+`fire_input` takes last.
 
 Modlock tested 1,191 designer names on a dedicated server. Of those, 578
 spawned entities that stayed alive. The generated `create` function accepts

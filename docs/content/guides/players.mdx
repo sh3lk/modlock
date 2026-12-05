@@ -147,6 +147,12 @@ Use `mod.ConnectionOfSteamID(steamID)` for an account and `mod.PlayerOf(slot)` f
 
 </Only>
 
+<Only lang="rust">
+
+Use `connection_of_steam_id(steam_id)` with a `u64` for an account, `Player::of(slot)` for a slot and `Player::of(slot).connection()` to read a slot's connection.
+
+</Only>
+
 ### Roles
 
 A connection's `roles` say whether the player builds or tests the mod. Use a
@@ -443,6 +449,31 @@ mod.OnPlayerReturn(func(returned *mod.PlayerReturnedEvent) {
 })
 ```
 
+```rust
+use std::time::Duration;
+
+impl Hello {
+    fn start_on_preferred_hero(&self, player: Player) {
+        let team = self.team;
+        preferred_hero_later(player, Duration::ZERO, move |_: &mut Hello, hero| {
+            if let Some(hero) = hero.filter(|_| player.pawn().is_none()) {
+                player.select_hero(&SelectHero::HeroId(hero), team);
+            }
+        });
+    }
+}
+
+impl OnJoin for Hello {
+    fn player_joined(&mut self, event: &PlayerJoinedEvent) {
+        self.start_on_preferred_hero(event.connection.player);
+    }
+
+    fn player_returned(&mut self, event: &PlayerReturnedEvent) {
+        self.start_on_preferred_hero(event.connection.player);
+    }
+}
+```
+
 </Samples>
 
 <Only lang="ts">
@@ -469,6 +500,12 @@ Use `p.QueryConvarLater` to read other client console variables.
 
 </Only>
 
+<Only lang="rust">
+
+Use `query_convar_later` to read other client console variables. Failure reasons are variants of `ConvarMiss`.
+
+</Only>
+
 The request completes once with the value as text or a failure reason.
 
 - `timeout`: the client did not reply in time.
@@ -480,9 +517,9 @@ The request completes once with the value as text or a failure reason.
 
 A spectator who keeps their hero still counts as an active player, even after leaving the round.
 
-<Only lang="ts">
+<Only lang="ts rust">
 
-Use `spectateFrom` from `modlock/kit`.
+Use `spectateFrom` from `modlock/kit` (`spectate_from` in Rust).
 
 1. It holds the hero as a [bystander](/mechanics/rotation#the-stands).
 2. It hides the hero's model, health bar and minimap icon.
@@ -498,7 +535,11 @@ original position.
 If your mod has already moved or respawned the hero, pass `false` to the
 returned function to keep the new position. To choose where the hero waits
 while the player spectates, pass that position as the fourth argument to
-`spectateFrom`.
+`spectateFrom`. In Rust, `spectate_from` returns a `Spectating`, whose
+`end(restore)` ends the view, and takes the spot to park the hero at as an
+`Option`.
+
+<Samples>
 
 ```ts
 import { type Player } from 'modlock'
@@ -521,6 +562,38 @@ function bringBack(player: Player) {
   player.respawn()
 }
 ```
+
+```rust
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct Hello {
+    watching: HashMap<Player, Spectating>,
+}
+
+impl Hello {
+    fn knock_out(&mut self, player: Player) {
+        let view = spectate_from(
+            player,
+            Vector::new(0.0, 0.0, 2400.0),
+            Angles::new(60.0, 90.0, 0.0),
+            None,
+        );
+        if let Some(view) = view {
+            self.watching.insert(player, view);
+        }
+    }
+
+    fn bring_back(&mut self, player: Player) {
+        if let Some(view) = self.watching.remove(&player) {
+            view.end(false);
+        }
+        player.respawn();
+    }
+}
+```
+
+</Samples>
 
 </Only>
 
@@ -610,6 +683,12 @@ if let Some(bot) = bot {
 
 </Only>
 
+<Only lang="rust">
+
+- `players() -> Vec<Connection>`
+
+</Only>
+
 Bots are always ready. A reserved slot stays in the [roster](/reference/game-types#connection) while its owner is away.
 
 </div>
@@ -651,6 +730,14 @@ for _, c := range connections {
 }
 ```
 
+```rust
+for c in players() {
+    if c.ready && !c.bot {
+        c.player.chat(&c.name);
+    }
+}
+```
+
 </Samples>
 
 </div>
@@ -684,6 +771,12 @@ for _, c := range connections {
 
 </Only>
 
+<Only lang="rust">
+
+- `player.center_text(text: impl AsRef<str>) -> bool`
+
+</Only>
+
 An empty string clears the countdown.
 
 </div>
@@ -704,6 +797,10 @@ player.center_text("3")
 
 ```go
 _ = p.CenterText("3")
+```
+
+```rust
+player.center_text("3");
 ```
 
 </Samples>
@@ -743,6 +840,13 @@ _ = p.CenterText("3")
 
 </Only>
 
+<Only lang="rust">
+
+- `player.pawn() -> Option<Pawn>`
+- `player.respawn() -> bool`
+
+</Only>
+
 Check for a pawn before reading health. A connected player has no pawn until their hero spawns.
 
 </div>
@@ -773,6 +877,14 @@ if pawn is not None and pawn.health <= 0:
 pawn, err := p.Pawn()
 if err == nil && pawn != nil && pawn.GetHealth() <= 0 {
     _ = p.Respawn()
+}
+```
+
+```rust
+if let Some(pawn) = player.pawn() {
+    if pawn.health <= 0 {
+        player.respawn();
+    }
 }
 ```
 
@@ -809,6 +921,12 @@ if err == nil && pawn != nil && pawn.GetHealth() <= 0 {
 
 </Only>
 
+<Only lang="rust">
+
+- `player.freeze(frozen: Option<bool>) -> bool`
+
+</Only>
+
 Pass false when the round begins.
 
 </div>
@@ -830,6 +948,10 @@ player.freeze(True)
 ```go
 frozen := true
 _ = p.Freeze(&frozen)
+```
+
+```rust
+player.freeze(Some(true));
 ```
 
 </Samples>
@@ -869,6 +991,13 @@ _ = p.Freeze(&frozen)
 
 </Only>
 
+<Only lang="rust">
+
+- `player.sound(sound: impl AsRef<str>, options: Option<&SoundOptions>) -> Option<u32>`
+- `adjust_sound(id: u32, volume: Option<f32>, pitch: Option<f32>) -> bool`
+
+</Only>
+
 The sound follows the hero. Adjust it by ID. [Set a sound's other
 fields](/guides/world#set-a-sounds-fields)
 
@@ -901,6 +1030,12 @@ id, err := p.Sound("Damage.Send.Crit", nil)
 if err == nil {
     volume := float32(0.5)
     _ = mod.AdjustSound(id, &volume, nil, nil)
+}
+```
+
+```rust
+if let Some(id) = player.sound("Damage.Send.Crit", None) {
+    adjust_sound(id, Some(0.5), None);
 }
 ```
 
@@ -941,6 +1076,13 @@ if err == nil {
 
 </Only>
 
+<Only lang="rust">
+
+- `player.free_camera(position: &Vector, facing: &Angles) -> bool`
+- `player.unwatch() -> bool`
+
+</Only>
+
 The hero stays in play. Return control when the player leaves camera mode.
 
 </div>
@@ -978,6 +1120,14 @@ if watching {
 }
 ```
 
+```rust
+if watching {
+    player.free_camera(&position, &facing);
+} else {
+    player.unwatch();
+}
+```
+
 </Samples>
 
 </div>
@@ -1008,6 +1158,12 @@ if watching {
 <Only lang="go">
 
 - `mod.AddBot(options *BotOptions) (Player, error)`
+
+</Only>
+
+<Only lang="rust">
+
+- `add_bot(options: &BotOptions) -> Option<Player>`
 
 </Only>
 
@@ -1044,6 +1200,14 @@ bot, err := mod.AddBot(&mod.BotOptions{
 })
 ```
 
+```rust
+let bot = add_bot(&BotOptions {
+    name: "Sparring partner".to_owned(),
+    team: 3,
+    ..Default::default()
+});
+```
+
 </Samples>
 
 </div>
@@ -1077,6 +1241,12 @@ bot, err := mod.AddBot(&mod.BotOptions{
 
 </Only>
 
+<Only lang="rust">
+
+- `player.restore_stamina() -> bool`
+
+</Only>
+
 </div>
 
 <Samples>
@@ -1095,6 +1265,10 @@ player.restore_stamina()
 
 ```go
 _ = p.RestoreStamina()
+```
+
+```rust
+player.restore_stamina();
 ```
 
 </Samples>
@@ -1130,6 +1304,12 @@ _ = p.RestoreStamina()
 
 </Only>
 
+<Only lang="rust">
+
+- `player.train_ability(slot: u32) -> bool`
+
+</Only>
+
 Main slots start at zero. Training costs an unlock. Upgrades cost ability points.
 
 </div>
@@ -1150,6 +1330,10 @@ player.train_ability(0)
 
 ```go
 _ = p.TrainAbility(0)
+```
+
+```rust
+player.train_ability(0);
 ```
 
 </Samples>
@@ -1185,6 +1369,12 @@ _ = p.TrainAbility(0)
 
 </Only>
 
+<Only lang="rust">
+
+- `player.setting(key: impl AsRef<str>) -> Option<String>`
+
+</Only>
+
 Declare the layout key in [settings](/reference/manifest#settings).
 
 </div>
@@ -1205,6 +1395,10 @@ layout = player.setting("layout")
 
 ```go
 layout, err := p.Setting("layout")
+```
+
+```rust
+let layout = player.setting("layout");
 ```
 
 </Samples>
@@ -1241,6 +1435,13 @@ layout, err := p.Setting("layout")
 
 - `p.Handoff(text string) error`
 - `p.HandedOff() (string, error)`
+
+</Only>
+
+<Only lang="rust">
+
+- `player.handoff(text: impl AsRef<str>) -> bool`
+- `player.handed_off() -> Option<String>`
 
 </Only>
 
@@ -1282,6 +1483,14 @@ _ = p.Handoff(strconv.Itoa(score))
 saved, err := p.HandedOff()
 ```
 
+```rust
+// Before reload
+player.handoff(score.to_string());
+
+// In the new build
+let saved = player.handed_off();
+```
+
 </Samples>
 
 </div>
@@ -1315,6 +1524,13 @@ saved, err := p.HandedOff()
 
 - `p.Connection() *Connection`
 - `mod.ConnectionOfSteamID(steamID uint64) *Connection`
+
+</Only>
+
+<Only lang="rust">
+
+- `player.connection() -> Option<Connection>`
+- `connection_of_steam_id(steam_id: u64) -> Option<Connection>`
 
 </Only>
 
@@ -1352,6 +1568,13 @@ saved, err := p.HandedOff()
 
 </Only>
 
+<Only lang="rust">
+
+- `player.chat(text: impl AsRef<str>) -> bool`
+- `player.announce(title: impl AsRef<str>, text: impl AsRef<str>) -> bool`
+
+</Only>
+
 </div>
 
 <div className="api-group api-members">
@@ -1383,6 +1606,13 @@ saved, err := p.HandedOff()
 
 - `p.SelectHero(hero any, team int32) (uint32, error)`
 - `p.Kill() error`
+
+</Only>
+
+<Only lang="rust">
+
+- `player.select_hero(hero: &SelectHero, team: i32) -> Option<u32>`
+- `player.kill() -> bool`
 
 </Only>
 
@@ -1428,6 +1658,15 @@ saved, err := p.HandedOff()
 
 </Only>
 
+<Only lang="rust">
+
+- `player.teleport(position: &Vector, facing: &Angles, velocity: Option<&Vector>) -> bool`
+- `player.set_velocity(velocity: &Vector) -> bool`
+- `player.zipline(lane: Lane) -> bool`
+- `player.watch_movement(watch: bool) -> bool`
+
+</Only>
+
 On a zipline, facing determines the direction and the nearest point to the supplied position determines where the hero boards.
 
 </div>
@@ -1457,6 +1696,12 @@ On a zipline, facing determines the direction and the nearest point to the suppl
 <Only lang="go">
 
 - `mod.StopSound(id uint32) error`
+
+</Only>
+
+<Only lang="rust">
+
+- `stop_sound(id: u32) -> bool`
 
 </Only>
 
@@ -1514,6 +1759,18 @@ On a zipline, facing determines the direction and the nearest point to the suppl
 
 </Only>
 
+<Only lang="rust">
+
+- `player.watch(target: u32, chase: Option<bool>) -> bool`
+- `player.spectate() -> bool`
+- `player.move_camera(options: &CameraOptions) -> bool`
+- `player.clear_camera(context: Option<&str>) -> bool`
+- `player.open_entity_camera(position: &Vector, facing: &Angles, fov: Option<f32>, z_near: Option<f32>, z_far: Option<f32>, blend: Option<bool>, keep_controls: Option<bool>) -> Option<u32>`
+- `player.move_entity_camera(position: Option<&Vector>, facing: Option<&Angles>, fov: Option<f32>) -> bool`
+- `set_orbit_camera(player: Player, enabled: bool) -> bool`
+
+</Only>
+
 Spectating removes the hero. [Free camera](#spectate-without-leaving) keeps the hero in the match.
 
 </div>
@@ -1543,6 +1800,12 @@ Spectating removes the hero. [Free camera](#spectate-without-leaving) keeps the 
 <Only lang="go">
 
 - `p.RemoveBot() error`
+
+</Only>
+
+<Only lang="rust">
+
+- `player.remove_bot() -> bool`
 
 </Only>
 
@@ -1585,6 +1848,15 @@ Spectating removes the hero. [Free camera](#spectate-without-leaving) keeps the 
 - `p.GiveItem(item string, imbue *uint32) error`
 - `p.BuyItem(item string, imbue, source *uint32) error`
 - `p.SetStamina(stamina float32) error`
+
+</Only>
+
+<Only lang="rust">
+
+- `player.clear_items() -> bool`
+- `player.give_item(item: impl AsRef<str>, imbue: Option<u32>) -> bool`
+- `player.buy_item(item: impl AsRef<str>, imbue: Option<u32>, source: Option<u32>) -> bool`
+- `player.set_stamina(stamina: f32) -> bool`
 
 </Only>
 
@@ -1644,6 +1916,17 @@ Buying costs souls. Grants bypass the shop.
 
 </Only>
 
+<Only lang="rust">
+
+- `player.abilities() -> Vec<Ability>`
+- `player.set_ability(options: &AbilityOptions) -> bool`
+- `player.replace_ability(index: u32, ability: impl AsRef<str>, keep: Option<bool>) -> bool`
+- `player.refresh_ability(ability: impl AsRef<str>) -> bool`
+- `player.give_modifier(modifier: impl AsRef<str>, seconds: f32) -> bool`
+- `player.hold_modifier(modifier: impl AsRef<str>, active: Option<bool>) -> bool`
+
+</Only>
+
 [Ability slots and the ability bar](/guides/abilities)
 
 </div>
@@ -1680,13 +1963,20 @@ Buying costs souls. Grants bypass the shop.
 
 </Only>
 
+<Only lang="rust">
+
+- `player.set_setting(key: impl AsRef<str>, value: impl AsRef<str>) -> bool`
+- `player.add_metric(name: impl AsRef<str>, value: f64, label: Option<&str>) -> bool`
+
+</Only>
+
 [Settings, metrics and scoreboards](/guides/data)
 
 </div>
 
-<Only lang="ts">
+<Only lang="ts rust">
 
-See [camera moves](/guides/camera) for `playCamera`, `cameraPulse` and `cameraShake`. For full roll, use `entityCamera`.
+See [camera moves](/guides/camera) for `playCamera` (`play_camera`), `cameraPulse` (`camera_pulse`) and `cameraShake` (`camera_shake`). For full roll, use `entityCamera` (`entity_camera`).
 
 </Only>
 
@@ -1779,11 +2069,23 @@ fn hero(&mut self, player: Player, args: &str) {
 
 </Only>
 
+<Only lang="rust">
+
+- `HEROES` lists released heroes by title.
+- `hero_named(name)` requires an exact match.
+- `find_hero(typed)` also checks prefixes and substrings.
+
+</Only>
+
 <Only lang="ts">
 
 Use `findTitled(list, typed)` to search your own entries with `name` and `title`.
 
-For Bebop, `Hook` from `modlock/kit` tracks throws and the hero caught.
+</Only>
+
+<Only lang="ts rust">
+
+For Bebop, `Hook` (`from 'modlock/kit'` in TypeScript) tracks throws and the hero caught.
 Call `update(player, now)` each frame to keep the hook upgraded and set its cooldown.
 
 </Only>

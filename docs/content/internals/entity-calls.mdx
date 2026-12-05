@@ -283,7 +283,8 @@ fields alone.
 
 If an entity call fails, the error will be logged and the rest of the
 handler will continue running. Depending on the function, the return value
-will be `false` or `undefined` in TypeScript, or `false` or `nil` in Luau.
+will be `false` or `undefined` in TypeScript, `false` or `nil` in Luau, or
+`None` or `false` in Rust.
 
 In Go, the function will return an error.
 

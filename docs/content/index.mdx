@@ -1,6 +1,6 @@
 ---
 title: Modlock
-description: Write custom game modes for Deadlock in TypeScript, JavaScript, Luau, Python or Go.
+description: Write custom game modes for Deadlock in TypeScript, JavaScript, Luau, Python, Go or Rust.
 full: true
 ---
 
@@ -47,6 +47,27 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct Hello;
+
+impl Mod for Hello {
+    fn start(&mut self, _event: &StartEvent) {
+        command("hello", Self::hello);
+    }
+}
+
+impl Hello {
+    fn hello(&mut self, player: Player) {
+        player.chat("Hello from Rust!");
+    }
+}
+
+modlock::run!(Hello);
+```
+
 </Samples>
 
 Type `/hello` in chat. Only you see the reply.
@@ -56,7 +77,7 @@ Type `/hello` in chat. Only you see the reply.
 <HomeRoutes />
 
 <Callout title="Early development">
-  Library APIs may change between releases. All five supported languages
+  Library APIs may change between releases. All six supported languages
   expose the same game calls and events.
 </Callout>
 

@@ -55,7 +55,7 @@ Every layout your mod shows that player can then read
 
 Modlock sends values as JSON and updates the layout only when the value
 changes. To remove a route, call `route(player, name, undefined)`. In Go,
-`ui.Route` takes JSON text, and an empty string removes the route.
+`ui.Route` and in Rust, `route` take JSON text, and an empty string removes the route.
 
 In `<scripts>`, load `scripts/modlock/layout.js` before your script. Register one handler per value.
 
@@ -154,7 +154,9 @@ localized text.
 ```
 
 Python's `layout(bindings={"buy": {"on_press": buy}})`, Luau's `bindings = {
-buy = { onPress = buy } }` and Go's `Layout.Bindings` take the same map.
+buy = { onPress = buy } }`, Go's `Layout.Bindings` and Rust's
+`<layout bindings={...} />` (or `.bind(panel, binding()...)` with
+`PanelBinding`) take the same map.
 
 A property that a binding leaves unset keeps the layout's own value. When the
 mod stops setting a property, the property reverts to the layout's original

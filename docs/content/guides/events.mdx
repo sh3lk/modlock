@@ -178,6 +178,17 @@ Pass the event name to the decorator, for example `@modlock.on_modifier_event("P
 
 </Only>
 
+<Only lang="rust">
+
+Each event is a method of `Mod`, such as `start`, `world` and `frame`, or of a
+trait of its own, such as `OnJoin`'s `player_joined`, `player_away` and
+`player_returned`, `OnKill`'s `killed` and `OnPing`'s `ping`, while `command`
+and `modifier_event` are calls the mod makes in `start`. Rust uses `snake_case`
+field names, and each player field that can be slot -1 is an `Option<Player>`,
+`None` where the table says slot -1.
+
+</Only>
+
 <div className="api-entry">
 <span data-only="ts">`command(name, handler)`</span>
 <span data-only="luau">`modlock.command(name, handler)`</span>
@@ -387,7 +398,7 @@ A player who reconnects in time keeps the same `Player`
 object. Modlock suspends UI updates while they're away and restores them on
 return.
 
-If a player disconnects during a ready check, pause it in `onPlayerAway` and resume it in `onPlayerReturn`.
+If a player disconnects during a ready check, pause it in `onPlayerAway` and resume it in `onPlayerReturn` (in Rust, `OnJoin`'s `player_away` and `player_returned`).
 
 `onPlayerLeave` runs exactly once for each join. It runs when the player
 leaves the game, the mod stops serving them, another player takes their
@@ -801,6 +812,44 @@ mod.OnPing(func(ping *mod.PingEvent) *mod.PingResult {
 })
 ```
 
+```rust
+use std::collections::HashSet;
+
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct Quiet {
+    /// quiet holds the players who typed /quiet.
+    quiet: HashSet<i32>,
+}
+
+impl Quiet {
+    fn quiet(&mut self, player: Player) {
+        self.quiet.insert(player.slot());
+    }
+}
+
+impl Mod for Quiet {
+    fn start(&mut self, _event: &StartEvent) {
+        command("quiet", Self::quiet);
+    }
+}
+
+impl OnPing for Quiet {
+    fn ping(&mut self, event: &PingEvent) -> PingResult {
+        if event.kind == PingKind::Wheel && self.quiet.contains(&event.player.slot()) {
+            return PingResult {
+                block: true,
+                ..PingResult::default()
+            };
+        }
+        PingResult::default()
+    }
+}
+
+modlock::run!(Quiet::default());
+```
+
 </Samples>
 
 To silence just the voice line, put the listeners' player slots in
@@ -886,12 +935,61 @@ mod.OnPing(func(ping *mod.PingEvent) *mod.PingResult {
 })
 ```
 
+```rust
+use std::collections::HashMap;
+
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct MutePings {
+    /// muted maps each player to the players whose ping voices they muted.
+    muted: HashMap<i32, Vec<i32>>,
+}
+
+impl MutePings {
+    fn mute(&mut self, player: Player, arguments: &str) {
+        let target = players()
+            .into_iter()
+            .find(|other| other.name == arguments.trim())
+            .map(|other| other.player.slot());
+        if let Some(target) = target {
+            self.muted.entry(target).or_default().push(player.slot());
+        }
+    }
+}
+
+impl Mod for MutePings {
+    fn start(&mut self, _event: &StartEvent) {
+        command("mutepings", Self::mute);
+    }
+}
+
+impl OnPing for MutePings {
+    fn ping(&mut self, event: &PingEvent) -> PingResult {
+        PingResult {
+            block: false,
+            mute_voice: self
+                .muted
+                .get(&event.player.slot())
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
+}
+
+modlock::run!(MutePings::default());
+```
+
 </Samples>
 
 Your handler must return immediately because the game waits for it before
 delivering the ping. Use a timer to send a chat message afterward. If any handler blocks the
 ping, the game discards it. Otherwise it combines the `muteVoice` lists from
 all handlers.
+
+In Rust, `OnPing`'s `ping` takes a `PingEvent` and returns a `PingResult`,
+whose `mute_voice` lists the slots; the kind is `PingKind::Map`,
+`PingKind::Wheel`, `PingKind::QuickResponse` or `PingKind::Ability`.
 
 | Field     | Meaning                                                                     |
 | --------- | --------------------------------------------------------------------------- |

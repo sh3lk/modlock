@@ -6,8 +6,8 @@ description: Move or shake the camera and animate changes over time.
 The player controls where the camera points. If you raise the camera
 above the player's head, it won't automatically tilt down. See [Camera position and aim](#camera-position-and-aim).
 
-You can use `moveCamera` and `clearCamera` in all four languages. Only
-TypeScript supports `playCamera`, which lets you animate several settings
+You can use `moveCamera` and `clearCamera` in all languages. Only
+TypeScript and Rust support `playCamera`, which lets you animate several settings
 at once. The client plays the animation, so you don't need to run a timer
 in your mod.
 
@@ -17,6 +17,8 @@ The camera moves back 300 units in 0.4 seconds while the field of view
 widens by 15 degrees. It stays 300 units back for two seconds before
 moving in again. The field of view starts narrowing as soon as it reaches
 its widest point.
+
+<Samples>
 
 ```ts
 playCamera(player, {
@@ -36,12 +38,47 @@ playCamera(player, {
 })
 ```
 
+```rust
+use modlock::camera::Play;
+use modlock::curve::{self, Ease, Key};
+
+// Pull back while the view widens, ease back in after two seconds.
+play_camera(
+    player,
+    Play::new()
+        .relative()
+        .track(
+            CameraParam::Distance,
+            curve::chain([
+                curve::line(0, 300, 0.4, Ease::Out),
+                curve::hold(300, 2.0),
+                curve::line(300, 0, 0.6, Ease::InOut),
+            ]),
+        )
+        .track(
+            CameraParam::FieldOfView,
+            curve::keyframes(
+                &[
+                    Key::new(0.0, 0),
+                    Key::new(0.4, 15).ease(Ease::Out),
+                    Key::new(3.0, 0).ease(Ease::Sine),
+                ],
+                false,
+            ),
+        ),
+);
+```
+
+</Samples>
+
 With `relative: true`, offsets start from the player's usual settings. Both curves return to zero to restore the view.
 
 ## Circle a point
 
 To circle `spot` for 30 seconds, repeat a 12-second orbit and cancel it
 halfway through the third lap.
+
+<Samples>
 
 ```ts
 const tour = playCamera(player, {
@@ -50,6 +87,32 @@ const tour = playCamera(player, {
 })
 after(30, () => tour?.cancel())
 ```
+
+```rust
+use modlock::camera::Play;
+use modlock::curve::{self, Orbit};
+
+// Circle a point of interest until the round starts.
+let tour = play_camera(
+    player,
+    Play::new().looping().track(
+        CameraParam::Target,
+        curve::orbit(Orbit {
+            center: spot,
+            radius: 400.0,
+            duration: 12.0,
+            ..Orbit::default()
+        }),
+    ),
+);
+after(30.0, move |_: &mut Hello| {
+    if let Some(tour) = tour {
+        tour.cancel();
+    }
+});
+```
+
+</Samples>
 
 The `?.` handles the case where the player has no active pawn and
 `playCamera` returns `undefined`.
@@ -68,6 +131,10 @@ The `?.` handles the case where the player has no active pawn and
 the player lacks an active pawn. Each setting snaps back to its default value
 when its curve ends, so end each curve at rest.
 
+In Rust the options are methods of `camera::Play`: `track(param, curve)` once
+for each param, `relative()`, `looping()`, `rate(rate)`, `context(name)` and
+`priority(priority)`.
+
 ## Curves
 
 A curve describes how a setting changes over time. Each builder in `curve`
@@ -85,6 +152,14 @@ returns a list of spans, so you can combine curves. In the [pullback example](#p
 | `curve.durationOf(c)`, `curve.valueAt(c, seconds)`                   | How long a curve plays, and its value at a time.                                                                         |
 | `cameraPulse`                                                        | Moves a setting away from its starting value, holds it and brings it back, for example to pull the camera back while an ability charges.            |
 | `cameraShake`                                                        | By default the camera shakes horizontally at 8 Hz and gradually settles.                                                                                                        |
+
+Rust spells the builders in `snake_case` in the `curve` module. `keyframes`
+takes `Key`s and whether to smooth, and `through`, `orbit` and `wave` take
+their options as a `Through`, an `Orbit` and a `Wave`. `repeat`, `reverse`,
+`ping_pong`, `duration` and `value_at` are methods of a curve, and
+`camera_pulse` and `camera_shake` take a `camera::Pulse` and a `camera::Shake`.
+An ease is a variant of `Ease`, such as `Ease::Out` and `Ease::Bias(0.3)`, and
+`line` always takes one.
 
 | Ease                                                                    | Plays as                                                                                                                                                               |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
