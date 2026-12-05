@@ -2,12 +2,14 @@
 //! each kind of panel the game draws, made by a function named for it.
 
 use std::any::Any;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::generated::{
-    Clock, Cycle, DocumentFailure, DocumentInput, Dropdown, HeroLook, Kind, Menu, MenuMode, Node,
-    NodeInput, NodeVariablesEntry, Scaling, Slider, Style, TextEntry, Toggle, Wheel,
+    ActionPhase, Binding, BindingVariablesEntry, Clock, Cycle, DocumentFailure, DocumentInput,
+    Dropdown, HeroLook, Kind, Menu, MenuMode, Node, NodeInput, NodeVariablesEntry, Range,
+    RangeHandle, Row, RowFieldsEntry, Scaling, Slider, Style, TextEntry, Toggle, Wheel,
 };
 use crate::items::item_id;
 use crate::Player;
@@ -15,12 +17,21 @@ use crate::Player;
 /// Run runs a handler on the mod with the player and what the event tells of.
 type Run<Told> = Rc<dyn Fn(&mut dyn Any, Player, Told)>;
 
-/// Typed runs an entry's handler on the mod with the player and their text.
+/// Typed runs an entry's or list's handler on the mod with the player and
+/// text.
 type Typed = Rc<dyn Fn(&mut dyn Any, Player, &str)>;
 
 /// Turned runs a slider's handler on the mod with the player and a step of
 /// their wheel.
 type Turned = Rc<dyn Fn(&mut dyn Any, Player, &Wheel)>;
+
+/// RangeValues runs a range's move or release handler on the mod with the
+/// player and all handle values in order.
+type RangeValues = Rc<dyn Fn(&mut dyn Any, Player, &[f32])>;
+
+/// RangeHold runs a range's hold-phase handler on the mod with the player,
+/// the held handle's name and its phase.
+type RangeHold = Rc<dyn Fn(&mut dyn Any, Player, &str, ActionPhase)>;
 
 /// Action runs a layout's handler on the mod with the player, the action and
 /// its payload.
@@ -40,6 +51,11 @@ type Pressing = dyn Fn(&mut dyn Any, Player);
 pub struct Press(Rc<Pressing>);
 
 impl Press {
+    /// from_erased builds a Press from a type-erased closure.
+    pub(crate) fn from_erased(handler: impl Fn(&mut dyn Any, Player) + 'static) -> Self {
+        Self(Rc::new(handler))
+    }
+
     /// run runs the handler on the mod with the player who pressed.
     pub(crate) fn run(&self, m: &mut dyn Any, player: Player) {
         (self.0)(m, player)
@@ -70,8 +86,8 @@ impl Pressed<Press> for Press {
     }
 }
 
-/// Handlers are the handlers of one button, input or layout; each is None
-/// when unset. Each runs on the mod.
+/// Handlers are the handlers of one button, input, list or layout; each is
+/// None when unset. Each runs on the mod.
 #[derive(Clone, Default)]
 pub(crate) struct Handlers {
     /// press runs when the player presses a button.
@@ -79,6 +95,8 @@ pub(crate) struct Handlers {
     /// action runs when a layout's script sends a press, with its action and
     /// its payload as JSON text.
     pub action: Option<Action>,
+    /// bound maps each bound layout panel id to its press handler.
+    pub bound: HashMap<String, Press>,
     /// text runs when the player types in an entry.
     pub text: Option<Typed>,
     /// number runs when the player drags a slider.
@@ -89,6 +107,15 @@ pub(crate) struct Handlers {
     pub choice: Option<Run<usize>>,
     /// wheel runs when the player turns the wheel over a slider.
     pub wheel: Option<Turned>,
+    /// range_change runs when the player releases a range handle.
+    pub range_change: Option<RangeValues>,
+    /// range_move runs while the player drags a range handle.
+    pub range_move: Option<RangeValues>,
+    /// range_hold runs when the player takes, releases or cancels a range
+    /// handle.
+    pub range_hold: Option<RangeHold>,
+    /// row runs when the player chooses a row in a list.
+    pub row: Option<Typed>,
     /// document_submit runs when a document input submits a whole document.
     pub document_submit: Option<Typed>,
     /// document_failure runs when a document input's submission ends without
@@ -101,14 +128,262 @@ impl Handlers {
     pub fn any(&self) -> bool {
         self.press.is_some()
             || self.action.is_some()
+            || !self.bound.is_empty()
             || self.text.is_some()
             || self.number.is_some()
             || self.on.is_some()
             || self.choice.is_some()
             || self.wheel.is_some()
+            || self.range_change.is_some()
+            || self.range_move.is_some()
+            || self.range_hold.is_some()
+            || self.row.is_some()
             || self.document_submit.is_some()
             || self.document_failure.is_some()
     }
+}
+
+/// PanelBinding configures one named panel inside a `<layout>` element.
+/// Properties left unset keep the layout author's value; dropping a
+/// previously set property restores it (except `src`, which Panorama cannot
+/// read back).
+#[derive(Clone, Default)]
+pub struct PanelBinding {
+    pub(crate) wire: Binding,
+    pub(crate) on_press: Option<Press>,
+}
+
+/// binding starts an empty [`PanelBinding`] for a named panel inside a
+/// `<layout>`.
+pub fn binding() -> PanelBinding {
+    PanelBinding::default()
+}
+
+impl PanelBinding {
+    /// new starts an empty [`PanelBinding`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// text sets a label panel's plain text.
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.wire.text = Some(text.into());
+        self
+    }
+
+    /// token sets a label panel's localized token (e.g. `#Citadel_HeroName_Haze`).
+    pub fn token(mut self, token: impl Into<String>) -> Self {
+        self.wire.token = Some(token.into());
+        self
+    }
+
+    /// variable fills a `{s:name}` placeholder in the bound token's text.
+    pub fn variable(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let entry = BindingVariablesEntry {
+            key: name.into(),
+            value: value.into(),
+        };
+        self.wire.variables.retain(|held| held.key != entry.key);
+        self.wire.variables.push(entry);
+        self.wire.variables.sort_by(|a, b| a.key.cmp(&b.key));
+        self
+    }
+
+    /// visible shows or hides the bound panel.
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.wire.visible = Some(visible);
+        self
+    }
+
+    /// class adds space-separated CSS classes to the bound panel.
+    pub fn class(mut self, classes: &str) -> Self {
+        self.wire.classes = classes.split_whitespace().map(str::to_owned).collect();
+        self
+    }
+
+    /// style writes inline style properties over the bound panel's own style.
+    pub fn style(mut self, style: Style) -> Self {
+        self.wire.style = Some(style);
+        self
+    }
+
+    /// src sets an image panel's content path.
+    pub fn src(mut self, src: impl Into<String>) -> Self {
+        self.wire.image = Some(src.into());
+        self
+    }
+
+    /// on_press runs handler on the mod when the player presses the bound
+    /// panel.
+    pub fn on_press<M>(mut self, handler: impl Pressed<M>) -> Self {
+        self.wire.press = true;
+        self.on_press = Some(handler.press());
+        self
+    }
+}
+
+/// ListRow is one row passed to [`Rows::new`] for a virtualized `<list>`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListRow {
+    /// key uniquely identifies the row within its list (1..=64 bytes).
+    pub key: String,
+    /// rank is the primary ascending sort key.
+    pub rank: f64,
+    /// sort is the secondary ascending lexicographical sort key.
+    pub sort: String,
+    /// fields holds the template placeholder values (`{name}`) for this row.
+    pub fields: Vec<(String, String)>,
+}
+
+impl ListRow {
+    /// new constructs a ListRow with key, rank 0, empty sort and no fields.
+    pub fn new(key: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            ..Self::default()
+        }
+    }
+
+    /// rank sets the primary ascending sort key.
+    pub fn rank(mut self, rank: f64) -> Self {
+        self.rank = rank;
+        self
+    }
+
+    /// sort sets the secondary ascending sort key.
+    pub fn sort(mut self, sort: impl Into<String>) -> Self {
+        self.sort = sort.into();
+        self
+    }
+
+    /// field sets the value of template placeholder `{name}` on this row.
+    pub fn field(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let name = name.into();
+        let value = value.into();
+        if let Some(existing) = self.fields.iter_mut().find(|(k, _)| *k == name) {
+            existing.1 = value;
+        } else {
+            self.fields.push((name, value));
+        }
+        self
+    }
+}
+
+/// Rows is an immutable, pre-ordered collection of list rows held by the mod
+/// and shared cheaply across draws so redrawing an unchanged list does not
+/// re-sort its rows.
+#[derive(Clone, Default)]
+pub struct Rows(Rc<RowsInner>);
+
+#[derive(Default)]
+struct RowsInner {
+    order: Vec<Row>,
+    at: HashMap<String, u32>,
+}
+
+impl Rows {
+    /// new orders rows by ascending rank, then sort, then key, keeping the
+    /// last row when multiple rows share a key.
+    pub fn new(rows: impl IntoIterator<Item = ListRow>) -> Self {
+        let mut items: Vec<ListRow> = rows.into_iter().collect();
+
+        // Fast path: check if items are already non-decreasing with distinct
+        // keys so pre-sorted lists avoid sorting and hash deduplication.
+        let mut ordered = true;
+        let mut seen = HashSet::with_capacity(items.len());
+        let mut prev: Option<(f64, &str, &str)> = None;
+        for row in &items {
+            if !seen.insert(row.key.as_str()) {
+                ordered = false;
+                break;
+            }
+            let cur = (row.rank, row.sort.as_str(), row.key.as_str());
+            if let Some(last) = prev {
+                if compare_order(last, cur).is_gt() {
+                    ordered = false;
+                    break;
+                }
+            }
+            prev = Some(cur);
+        }
+
+        if !ordered {
+            // Keep the last row for each key, then sort by (rank, sort, key).
+            let mut last_index: HashMap<String, usize> = HashMap::with_capacity(items.len());
+            for (index, row) in items.iter().enumerate() {
+                last_index.insert(row.key.clone(), index);
+            }
+            let mut deduped: Vec<ListRow> = items
+                .into_iter()
+                .enumerate()
+                .filter(|(index, row)| last_index.get(&row.key) == Some(index))
+                .map(|(_, row)| row)
+                .collect();
+            deduped.sort_by(|a, b| {
+                compare_order(
+                    (a.rank, a.sort.as_str(), a.key.as_str()),
+                    (b.rank, b.sort.as_str(), b.key.as_str()),
+                )
+            });
+            items = deduped;
+        }
+
+        let mut order = Vec::with_capacity(items.len());
+        let mut at = HashMap::with_capacity(items.len());
+        for (index, row) in items.into_iter().enumerate() {
+            let mut fields: Vec<RowFieldsEntry> = row
+                .fields
+                .into_iter()
+                .map(|(key, value)| RowFieldsEntry { key, value })
+                .collect();
+            fields.sort_by(|a, b| a.key.cmp(&b.key));
+            at.insert(row.key.clone(), index as u32);
+            order.push(Row {
+                key: row.key,
+                fields,
+            });
+        }
+        Self(Rc::new(RowsInner { order, at }))
+    }
+
+    /// len returns the number of distinct rows held.
+    pub fn len(&self) -> usize {
+        self.0.order.len()
+    }
+
+    /// is_empty reports whether the collection holds no rows.
+    pub fn is_empty(&self) -> bool {
+        self.0.order.is_empty()
+    }
+
+    /// index_of returns the 0-based position of key in the ordered list.
+    pub(crate) fn index_of(&self, key: &str) -> Option<u32> {
+        self.0.at.get(key).copied()
+    }
+
+    /// slice returns a copy of the rows in `start..end`.
+    pub(crate) fn slice(&self, start: usize, end: usize) -> Vec<Row> {
+        self.0.order[start..end].to_vec()
+    }
+}
+
+/// compare_order orders list rows by ascending rank, then sort, then key.
+fn compare_order(a: (f64, &str, &str), b: (f64, &str, &str)) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0)
+        .then_with(|| a.1.cmp(b.1))
+        .then_with(|| a.2.cmp(b.2))
+}
+
+/// ListSpec holds a `<list>` element's template, rows and styling until
+/// layout fills its wire `List` window for a specific player.
+#[derive(Clone, Default)]
+pub(crate) struct ListSpec {
+    pub row_height: f32,
+    pub template: Option<Element>,
+    pub rows: Rows,
+    pub selected: String,
+    pub focus_style: Option<Style>,
+    pub selected_style: Option<Style>,
 }
 
 /// Slot is what one child call gave an element: one element, or a list whose
@@ -131,6 +406,9 @@ pub struct Element {
     pub(crate) node: Node,
     pub(crate) children: Vec<Slot>,
     pub(crate) handlers: Handlers,
+    /// list_spec holds a `<list>` element's row template and rows until
+    /// layout slices the player's window.
+    pub(crate) list_spec: Option<Box<ListSpec>>,
     /// roster_menu holds the menu attached to a HUD roster row until the
     /// roster hangs it beside the column.
     pub(crate) roster_menu: Option<Box<Element>>,
@@ -229,12 +507,16 @@ pub mod tag {
     pub struct Entry;
     /// Slider is a bar the player drags to a number.
     pub struct Slider;
+    /// Range is a track with several named handles the player drags along it.
+    pub struct Range;
     /// Toggle is a box the player checks.
     pub struct Toggle;
     /// Dropdown lets the player pick one of its options.
     pub struct Dropdown;
     /// Layout loads a layout from the mod's content addon.
     pub struct Layout;
+    /// List draws a scrolling window of keyed rows from one template.
+    pub struct List;
     /// Menu shows its children only while its local surface is open.
     pub struct Menu;
     /// MenuClose dismisses the containing menu without a server event.
@@ -278,6 +560,7 @@ fn of<K>(kind: Kind) -> Tag<K> {
         node,
         children: Vec::new(),
         handlers: Handlers::default(),
+        list_spec: None,
         roster_menu: None,
     };
     Tag {
@@ -339,6 +622,14 @@ pub fn slider() -> Tag<tag::Slider> {
     tag
 }
 
+/// range returns a track with several named handles the player drags along
+/// it, keeping the handles in order.
+pub fn range() -> Tag<tag::Range> {
+    let mut tag = of(Kind::Input);
+    tag.element.node.input = Some(NodeInput::Range(Range::default()));
+    tag
+}
+
 /// toggle returns a box the player checks.
 pub fn toggle() -> Tag<tag::Toggle> {
     let mut tag = of(Kind::Input);
@@ -357,6 +648,14 @@ pub fn dropdown() -> Tag<tag::Dropdown> {
 /// path there, such as shop.xml.
 pub fn layout() -> Tag<tag::Layout> {
     of(Kind::Layout)
+}
+
+/// list returns a virtualized scrolling list that draws only the window of
+/// rows the player's screen requests from one row template.
+pub fn list() -> Tag<tag::List> {
+    let mut tag = of(Kind::List);
+    tag.element.list_spec = Some(Box::default());
+    tag
 }
 
 /// menu returns a surface whose visibility and focus stay local in the
@@ -778,6 +1077,120 @@ impl Tag<tag::Slider> {
     }
 }
 
+impl Tag<tag::Range> {
+    /// input returns the range's control.
+    fn input(&mut self) -> &mut Range {
+        match &mut self.element.node.input {
+            Some(NodeInput::Range(input)) => input,
+            _ => unreachable!("a range holds a range"),
+        }
+    }
+
+    /// handle appends one named handle to the range, in order along the track.
+    pub fn handle(mut self, name: impl Into<String>, value: f32) -> Self {
+        self.input().handles.push(RangeHandle {
+            name: name.into(),
+            value,
+        });
+        self
+    }
+
+    /// handles sets the range's named handles in order along the track.
+    pub fn handles(mut self, handles: impl IntoIterator<Item = RangeHandle>) -> Self {
+        self.input().handles = handles.into_iter().collect();
+        self
+    }
+
+    /// range sets the least and greatest values along the track; unset, it is
+    /// 0 to 1.
+    pub fn range(mut self, min: f32, max: f32) -> Self {
+        let input = self.input();
+        (input.min, input.max) = (min, max);
+        self
+    }
+
+    /// min sets the least value along the track.
+    pub fn min(mut self, min: f32) -> Self {
+        self.input().min = min;
+        self
+    }
+
+    /// max sets the greatest value along the track.
+    pub fn max(mut self, max: f32) -> Self {
+        self.input().max = max;
+        self
+    }
+
+    /// step is the distance between stops along the track; zero lets handles
+    /// stop anywhere.
+    pub fn step(mut self, step: f32) -> Self {
+        self.input().step = step;
+        self
+    }
+
+    /// disabled makes the range take no changes.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.element.node.disabled = disabled;
+        self
+    }
+
+    /// focus_order places the range in the game's keyboard and controller
+    /// navigation order, lowest first; zero leaves it to the game's order.
+    pub fn focus_order(mut self, order: u32) -> Self {
+        self.element.node.focus_order = order;
+        self
+    }
+
+    /// initial_focus gives the range the keyboard when the menu holding it
+    /// opens.
+    pub fn initial_focus(mut self, initial: bool) -> Self {
+        self.element.node.initial_focus = initial;
+        self
+    }
+
+    /// on_change runs handler on the mod with the player and every handle's
+    /// value in order when the player releases a handle or steps it.
+    pub fn on_change<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, &[f32]) + 'static,
+    ) -> Self {
+        self.element.handlers.range_change = Some(Rc::new(move |m, player, values| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, values);
+            }
+        }));
+        self
+    }
+
+    /// on_move runs handler on the mod with the player and every handle's
+    /// value in order while the player drags a handle.
+    pub fn on_move<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, &[f32]) + 'static,
+    ) -> Self {
+        self.element.handlers.range_move = Some(Rc::new(move |m, player, values| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, values);
+            }
+        }));
+        self
+    }
+
+    /// on_hold runs handler on the mod with the player, the handle's name and
+    /// its phase when the player takes, releases or cancels a handle.
+    pub fn on_hold<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, &str, ActionPhase) + 'static,
+    ) -> Self {
+        self.element.handlers.range_hold = Some(Rc::new(move |m, player, handle, phase| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, handle, phase);
+            }
+        }));
+        self
+    }
+}
+
 impl Tag<tag::Toggle> {
     /// text labels the toggle.
     pub fn text(mut self, text: impl Into<String>) -> Self {
@@ -904,6 +1317,103 @@ impl Tag<tag::Layout> {
         self.element.handlers.action = Some(Rc::new(move |m, player, action, payload| {
             if let Some(m) = m.downcast_mut::<M>() {
                 handler(m, player, action, payload);
+            }
+        }));
+        self
+    }
+
+    /// bind attaches a [`PanelBinding`] to the named panel within the layout,
+    /// sorting bindings by panel id for deterministic draws.
+    pub fn bind(mut self, panel: impl Into<String>, mut binding: PanelBinding) -> Self {
+        let panel = panel.into();
+        binding.wire.panel = panel.clone();
+        self.element
+            .node
+            .bindings
+            .retain(|held| held.panel != panel);
+        self.element.node.bindings.push(binding.wire);
+        self.element
+            .node
+            .bindings
+            .sort_by(|a, b| a.panel.cmp(&b.panel));
+        match binding.on_press {
+            Some(press) => {
+                self.element.handlers.bound.insert(panel, press);
+            }
+            None => {
+                self.element.handlers.bound.remove(&panel);
+            }
+        }
+        self
+    }
+
+    /// bindings attaches an iterator of `(panel, PanelBinding)` pairs to the
+    /// layout.
+    pub fn bindings<K: Into<String>>(
+        mut self,
+        bindings: impl IntoIterator<Item = (K, PanelBinding)>,
+    ) -> Self {
+        for (panel, binding) in bindings {
+            self = self.bind(panel, binding);
+        }
+        self
+    }
+}
+
+impl Tag<tag::List> {
+    /// spec returns the list's configuration.
+    fn spec(&mut self) -> &mut ListSpec {
+        self.element
+            .list_spec
+            .get_or_insert_with(Box::<ListSpec>::default)
+    }
+
+    /// row_height sets each row's height in layout pixels (1 to 1000).
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.spec().row_height = height;
+        self
+    }
+
+    /// row sets the single-root template element drawn for every visible row.
+    pub fn row(mut self, template: impl Into<Element>) -> Self {
+        self.spec().template = Some(template.into());
+        self
+    }
+
+    /// rows sets the pre-ordered [`Rows`] collection the list slices its
+    /// window from.
+    pub fn rows(mut self, rows: Rows) -> Self {
+        self.spec().rows = rows;
+        self
+    }
+
+    /// selected names the key of the row drawn with `selected_style`.
+    pub fn selected(mut self, key: impl Into<String>) -> Self {
+        self.spec().selected = key.into();
+        self
+    }
+
+    /// focus_style lays a style over the focused row's own style.
+    pub fn focus_style(mut self, style: Style) -> Self {
+        self.spec().focus_style = Some(style);
+        self
+    }
+
+    /// selected_style lays a style over the selected row's own style.
+    pub fn selected_style(mut self, style: Style) -> Self {
+        self.spec().selected_style = Some(style);
+        self
+    }
+
+    /// on_change runs handler on the mod with the player and the key of the
+    /// row they chose.
+    pub fn on_change<M: 'static>(
+        mut self,
+        handler: impl Fn(&mut M, Player, &str) + 'static,
+    ) -> Self {
+        self.element.handlers.row = Some(Rc::new(move |m, player, key| {
+            if let Some(m) = m.downcast_mut::<M>() {
+                handler(m, player, key);
             }
         }));
         self

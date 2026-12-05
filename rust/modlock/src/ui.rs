@@ -62,17 +62,18 @@ mod style;
 
 pub use chat::{chat_shown, show_chat_lines, ChatLines, ChatSpeaker, SpeakerLook};
 pub use element::{
-    avatar, button, document_input, document_output, dropdown, entry, hero, image, label, layout,
-    menu, menu_close, panel, slider, tag, text, toggle, Children, Element, Tag,
+    avatar, binding, button, document_input, document_output, dropdown, entry, hero, image, label,
+    layout, list, menu, menu_close, panel, range, slider, tag, text, toggle, Children, Element,
+    ListRow, PanelBinding, Rows, Tag,
 };
 #[doc(hidden)]
 pub use element::{elements, slot_of, SlotOf};
 pub use element::{Press, Pressed};
 pub use engine::{
-    ability_bar_presses, ability_display, cursor_free, follow_action, follow_overlay,
-    follow_placement, free_cursor, hide, hide_hud, ignore_ability_bar, ignore_action,
-    ignore_overlay, ignore_placement, in_hud_frame, route, sheet, show, sound, sound_after, toast,
-    toast_for, Placement,
+    ability_bar_presses, ability_display, cancel_timeline, cursor_free, follow_action,
+    follow_overlay, follow_placement, free_cursor, hide, hide_hud, ignore_ability_bar,
+    ignore_action, ignore_overlay, ignore_placement, in_hud_frame, play_timeline, route, sheet,
+    show, sound, toast, toast_for, Placement,
 };
 pub use modlock_macros::{component, ui};
 pub use speakers::{show_speakers, Speakers};

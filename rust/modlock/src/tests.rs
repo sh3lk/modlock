@@ -2158,3 +2158,960 @@ fn a_component_is_a_tag() {
     send(make.clone(), &events, "Frame", &at(1.0));
     assert_eq!(*lines.borrow(), ["player 1 ready"]);
 }
+
+/// Tasks run synchronously when the frame has no budget, share frames fairly
+/// without starving each other under a tight budget, and stop and unwind on
+/// cancellation.
+#[test]
+fn tasks_pace_against_the_frame_budget() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    struct Plain;
+    impl Mod for Plain {}
+    let make = || Plain;
+    let events = events!(make);
+    send(make, &events, "Start", &StartEvent::default());
+
+    // Without a budget a task runs to its end in the frame it starts.
+    let steps = Rc::new(Cell::new(0u32));
+    let count = steps.clone();
+    let work = task(move |t| async move {
+        for _ in 0..10 {
+            count.set(count.get() + 1);
+            t.pace().await;
+        }
+    });
+    assert!(!work.finished());
+    send(make, &events, "Frame", &at(1.0));
+    assert_eq!(steps.get(), 10);
+    assert!(work.finished());
+
+    // Every task takes a step in each frame however costly the others.
+    let counts = Rc::new(RefCell::new([0u32, 0u32]));
+    let spin = |ms: u64| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {}
+    };
+    let mut handles = Vec::new();
+    for slot in 0..2 {
+        let counts = counts.clone();
+        handles.push(task(move |t| async move {
+            loop {
+                spin(1);
+                counts.borrow_mut()[slot] += 1;
+                t.pace().await;
+            }
+        }));
+    }
+    for n in 1..=3 {
+        let frame = FrameEvent {
+            time_seconds: 1.0 + f64::from(n),
+            budget_microseconds: 100,
+            ..Default::default()
+        };
+        send(make, &events, "Frame", &frame);
+    }
+    assert_eq!(*counts.borrow(), [3, 3]);
+    for handle in handles {
+        handle.cancel();
+    }
+    send(make, &events, "Frame", &at(5.0));
+
+    // A cancelled task runs no further step and unwinds via Drop.
+    struct Guard(Rc<Cell<bool>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+    let steps = Rc::new(Cell::new(0u32));
+    let unwound = Rc::new(Cell::new(false));
+    let c = steps.clone();
+    let u = unwound.clone();
+    let work = task(move |t| async move {
+        let _guard = Guard(u);
+        loop {
+            c.set(c.get() + 1);
+            t.frame().await;
+        }
+    });
+    send(make, &events, "Frame", &at(6.0));
+    assert_eq!(steps.get(), 1);
+    assert!(!unwound.get());
+    work.cancel();
+    send(make, &events, "Frame", &at(7.0));
+    send(make, &events, "Frame", &at(8.0));
+    assert_eq!(steps.get(), 1);
+    assert!(unwound.get());
+    assert!(work.finished());
+
+    // A task cancelled before its first frame never starts.
+    let started = Rc::new(Cell::new(false));
+    let s = started.clone();
+    let early = task(move |_| async move {
+        s.set(true);
+    });
+    early.cancel();
+    send(make, &events, "Frame", &at(9.0));
+    assert!(!started.get());
+    assert!(early.finished());
+}
+
+/// Console variable queries deliver once with their answer or miss, defer host
+/// refusals to the next frame, and parse hideout hero IDs strictly.
+#[test]
+fn convar_queries_resolve_once_with_answer_or_miss() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    // hero_of accepts canonical positive u32 values only.
+    assert_eq!(hero_of("13"), Some(13));
+    assert_eq!(hero_of("15"), Some(15));
+    assert_eq!(hero_of("4294967295"), Some(u32::MAX));
+    for bad in ["0", "015", "+3", "-1", "13 ", "4294967296", "", "abc"] {
+        assert_eq!(hero_of(bad), None, "expected None for {bad:?}");
+    }
+
+    let lines = Lines::default();
+    let held = lines.clone();
+    let make = move || Menu { lines: held };
+    let events = events!(make);
+    send(make.clone(), &events, "Start", &StartEvent::default());
+
+    let next_query = Rc::new(Cell::new(10u64));
+    let fail = Rc::new(Cell::new(false));
+    let recorded: Rc<RefCell<Vec<(i32, String, u32)>>> = Rc::default();
+    let nq = next_query.clone();
+    let f = fail.clone();
+    let rec = recorded.clone();
+    host::fake::answer(move |method, request| {
+        if method == "StartConvarQuery" {
+            let mut r = wire::Reader::new(request);
+            let (mut slot, mut name, mut timeout) = (0, String::new(), 0);
+            while let Some((number, kind)) = r.field().unwrap() {
+                match number {
+                    1 => slot = r.int32(kind).unwrap(),
+                    2 => name = r.string(kind).unwrap(),
+                    3 => timeout = r.uint32(kind).unwrap(),
+                    _ => r.skip(kind).unwrap(),
+                }
+            }
+            rec.borrow_mut().push((slot, name, timeout));
+            if f.get() {
+                return Err("bot cannot answer".to_owned());
+            }
+            let id = nq.get();
+            nq.set(id + 1);
+            let mut out = Vec::new();
+            wire::uint64(&mut out, 1, id);
+            return Ok(out);
+        }
+        Ok(Vec::new())
+    });
+
+    let player = Player::of(2);
+
+    // A refused start never fires synchronously; it delivers Unavailable /
+    // None on the next frame.
+    fail.set(true);
+    query_convar_later(player, "fps_max", Duration::ZERO, |m: &mut Menu, answer| {
+        m.lines.borrow_mut().push(format!("q:{answer:?}"));
+    });
+    preferred_hero_later(player, Duration::ZERO, |m: &mut Menu, hero| {
+        m.lines.borrow_mut().push(format!("h:{hero:?}"));
+    });
+    assert!(lines.borrow().is_empty());
+    assert_eq!(
+        *recorded.borrow(),
+        [
+            (2, "fps_max".to_owned(), 0),
+            (2, HIDEOUT_HERO_CONVAR.to_owned(), 10_000),
+        ]
+    );
+    send(make.clone(), &events, "Frame", &at(1.0));
+    assert_eq!(*lines.borrow(), ["q:Err(Unavailable)", "h:None"]);
+    lines.borrow_mut().clear();
+
+    // A started query resolves once; duplicates and trailing spaces are
+    // handled cleanly.
+    fail.set(false);
+    query_convar_later(
+        player,
+        HIDEOUT_HERO_CONVAR,
+        Duration::from_millis(1500),
+        |m: &mut Menu, answer| {
+            m.lines.borrow_mut().push(format!("v:{answer:?}"));
+        },
+    );
+    preferred_hero_later(player, Duration::ZERO, |m: &mut Menu, hero| {
+        m.lines.borrow_mut().push(format!("p1:{hero:?}"));
+    });
+    preferred_hero_later(player, Duration::ZERO, |m: &mut Menu, hero| {
+        m.lines.borrow_mut().push(format!("p2:{hero:?}"));
+    });
+    query_convar_later(player, "other", Duration::ZERO, |m: &mut Menu, answer| {
+        m.lines.borrow_mut().push(format!("m:{answer:?}"));
+    });
+
+    // Query 10: valid answer, followed by duplicate ignored.
+    send(
+        make.clone(),
+        &events,
+        "ConvarAnswered",
+        &ConvarAnsweredEvent {
+            query: 10,
+            player,
+            value: "13".to_owned(),
+            miss: ConvarMiss::None,
+        },
+    );
+    send(
+        make.clone(),
+        &events,
+        "ConvarAnswered",
+        &ConvarAnsweredEvent {
+            query: 10,
+            player,
+            value: "14".to_owned(),
+            miss: ConvarMiss::None,
+        },
+    );
+    // Query 11: preferred hero valid "13".
+    send(
+        make.clone(),
+        &events,
+        "ConvarAnswered",
+        &ConvarAnsweredEvent {
+            query: 11,
+            player,
+            value: "13".to_owned(),
+            miss: ConvarMiss::None,
+        },
+    );
+    // Query 12: preferred hero invalid "13 ".
+    send(
+        make.clone(),
+        &events,
+        "ConvarAnswered",
+        &ConvarAnsweredEvent {
+            query: 12,
+            player,
+            value: "13 ".to_owned(),
+            miss: ConvarMiss::None,
+        },
+    );
+    // Query 13: miss Left.
+    send(
+        make.clone(),
+        &events,
+        "ConvarAnswered",
+        &ConvarAnsweredEvent {
+            query: 13,
+            player,
+            value: String::new(),
+            miss: ConvarMiss::Left,
+        },
+    );
+    assert_eq!(
+        *lines.borrow(),
+        ["v:Ok(\"13\")", "p1:Some(13)", "p2:None", "m:Err(Left)",]
+    );
+}
+
+/// A list sends the requested window of ordered rows, keeps large lists
+/// bounded by their window, updates only the list node on UiWindow, and
+/// dispatches chosen rows.
+#[test]
+fn a_list_sends_and_updates_the_window_of_its_rows() {
+    use crate::ui::*;
+
+    let lines = Lines::default();
+    let held = lines.clone();
+    let make = move || Menu { lines: held };
+    let events = events!(make);
+    send(make.clone(), &events, "Start", &StartEvent::default());
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(4);
+
+    let row_template = || {
+        ui! {
+            <panel style={{ flow: Flow::Right }}>
+                <label text="{name}" />
+                <image src="{icon}" />
+            </panel>
+        }
+    };
+
+    // Duplicate key 'b' keeps the last row, and rows order by (rank, sort, key).
+    let rows = Rows::new([
+        ListRow::new("a").rank(2.0).field("name", "Ann"),
+        ListRow::new("b").rank(1.0).field("name", "Old Bob"),
+        ListRow::new("b").rank(1.0).field("name", "Bob"),
+    ]);
+    assert_eq!(rows.len(), 2);
+
+    assert!(show(
+        player,
+        ui! {
+            <panel>
+                <label text="Header" />
+                <list
+                    row_height={20.0}
+                    row={row_template()}
+                    rows={rows.clone()}
+                    selected="a"
+                    selected_style={{ bold: true }}
+                    on_change={|m: &mut Menu, p, key| m.lines.borrow_mut().push(format!("{p} row {key}"))}
+                />
+            </panel>
+        }
+    ));
+    let first = drawn(&calls).remove(0).1;
+    let list_node = first
+        .set
+        .iter()
+        .find(|node| node.kind == Kind::List)
+        .unwrap();
+    let list_id = list_node.id.clone();
+    let wire_list = list_node.list.as_ref().unwrap();
+    assert_eq!(wire_list.row_height, 20.0);
+    let template_ids: Vec<&str> = wire_list.row.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(template_ids, ["1", "2", ""]);
+    assert_eq!((wire_list.first, wire_list.total), (0, 2));
+    let names: Vec<&str> = wire_list
+        .rows
+        .iter()
+        .map(|row| {
+            row.fields
+                .iter()
+                .find(|f| f.key == "name")
+                .unwrap()
+                .value
+                .as_str()
+        })
+        .collect();
+    assert_eq!(names, ["Bob", "Ann"]);
+    assert_eq!(wire_list.selected, "a");
+    assert_eq!(
+        wire_list.selected_style.as_ref().map(|s| s.bold),
+        Some(true)
+    );
+
+    // Identical rows send nothing.
+    assert!(show(
+        player,
+        ui! {
+            <panel>
+                <label text="Header" />
+                <list
+                    row_height={20.0}
+                    row={row_template()}
+                    rows={rows}
+                    selected="a"
+                    selected_style={{ bold: true }}
+                    on_change={|m: &mut Menu, p, key| m.lines.borrow_mut().push(format!("{p} row {key}"))}
+                />
+            </panel>
+        }
+    ));
+    assert!(drawn(&calls).is_empty());
+
+    // Choosing a row calls on_change on the next frame; missing selected is
+    // omitted on the wire.
+    send(
+        make.clone(),
+        &events,
+        "UiInput",
+        &UiInputEvent {
+            player,
+            node: list_id.clone(),
+            value: Some(UiInputEventValue::Row("a".to_owned())),
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(1.0));
+    assert_eq!(*lines.borrow(), ["player 4 row a"]);
+
+    // 300-row list sends initial 50 rows, responds to UiWindow with ONLY the
+    // list node, clamps past end and max window (256), and ignores unknown ids.
+    let many = Rows::new((0..300).map(|i| {
+        ListRow::new(format!("r{i:03}"))
+            .rank(i as f64)
+            .field("name", format!("Row {i}"))
+    }));
+    assert!(show(
+        player,
+        ui! {
+            <panel>
+                <label text="Header" />
+                <list
+                    row_height={20.0}
+                    row={row_template()}
+                    rows={many.clone()}
+                    selected="zed"
+                />
+            </panel>
+        }
+    ));
+    let initial = drawn(&calls).remove(0).1;
+    let initial_list = initial
+        .set
+        .iter()
+        .find(|node| node.kind == Kind::List)
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (
+            initial_list.first,
+            initial_list.total,
+            initial_list.rows.len()
+        ),
+        (0, 300, 50)
+    );
+    assert_eq!(initial_list.selected, "");
+
+    send(
+        make.clone(),
+        &events,
+        "UiWindow",
+        &UiWindowEvent {
+            player,
+            node: list_id.clone(),
+            first: 100,
+            count: 20,
+            focus: "r005".to_owned(),
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(2.0));
+    let scrolled = drawn(&calls);
+    assert_eq!(scrolled.len(), 1);
+    assert_eq!(scrolled[0].1.set.len(), 1);
+    assert_eq!(scrolled[0].1.set[0].id, list_id);
+    let win = scrolled[0].1.set[0].list.as_ref().unwrap();
+    assert_eq!((win.first, win.rows.len()), (100, 20));
+    assert_eq!(win.rows[0].key, "r100");
+    assert_eq!((win.focus.as_str(), win.focus_at), ("r005", Some(5)));
+
+    // Past end and count > 256 clamps count to 256 and shifts first to 44;
+    // missing focus key echoes focus with focus_at = None.
+    send(
+        make.clone(),
+        &events,
+        "UiWindow",
+        &UiWindowEvent {
+            player,
+            node: list_id.clone(),
+            first: 290,
+            count: 300,
+            focus: "gone".to_owned(),
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(3.0));
+    let clamped = drawn(&calls).remove(0).1;
+    let win = clamped.set[0].list.as_ref().unwrap();
+    assert_eq!((win.first, win.rows.len()), (44, 256));
+    assert_eq!((win.focus.as_str(), win.focus_at), ("gone", None));
+
+    // Unknown node id sends nothing.
+    send(
+        make.clone(),
+        &events,
+        "UiWindow",
+        &UiWindowEvent {
+            player,
+            node: "missing".to_owned(),
+            first: 0,
+            count: 10,
+            focus: String::new(),
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(4.0));
+    assert!(drawn(&calls).is_empty());
+
+    // 10,000-row list still sends only the 50-row initial window after
+    // replacing the list (dropping the old list's saved window).
+    assert!(show(player, ui! { <panel /> }));
+    let _ = drawn(&calls);
+    let huge = Rows::new((0..10_000).map(|i| ListRow::new(format!("h{i:05}")).rank(i as f64)));
+    assert!(show(
+        player,
+        ui! { <list row_height={20.0} row={row_template()} rows={huge} /> }
+    ));
+    let huge_change = drawn(&calls).remove(0).1;
+    let huge_list = huge_change
+        .set
+        .iter()
+        .find(|n| n.kind == Kind::List)
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (huge_list.first, huge_list.total, huge_list.rows.len()),
+        (0, 10_000, 50)
+    );
+}
+
+/// Layout bindings sort by panel id, encode all binding properties, route
+/// bound presses to their handlers (updating closures across unchanged draws),
+/// and fall through to on_action for unbound actions.
+#[test]
+fn a_layouts_bindings_go_out_by_panel_and_bound_press_runs_its_handler() {
+    use crate::ui::*;
+
+    let lines = Lines::default();
+    let held = lines.clone();
+    let make = move || Menu { lines: held };
+    let events = events!(make);
+    send(make.clone(), &events, "Start", &StartEvent::default());
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(2);
+
+    let draw_layout = |tag: &'static str| {
+        show(
+            player,
+            ui! {
+                <layout
+                    src="shop.xml"
+                    bindings={[
+                        ("title", binding()
+                            .token("#Shop_Title")
+                            .variable("name", "Haze")
+                            .class("big lit")
+                            .src("file://{images}/hud/icon.png")),
+                        ("price", binding().text("500")),
+                        ("buy", binding()
+                            .visible(true)
+                            .on_press(move |m: &mut Menu, p| {
+                                m.lines.borrow_mut().push(format!("{p} buy:{tag}"));
+                            })),
+                    ]}
+                    on_action={|m: &mut Menu, p, action, payload| {
+                        m.lines.borrow_mut().push(format!("{p} action:{action}:{payload}"));
+                    }}
+                />
+            },
+        )
+    };
+
+    assert!(draw_layout("v1"));
+    let change = drawn(&calls).remove(0).1;
+    let node = change.set.iter().find(|n| n.kind == Kind::Layout).unwrap();
+    let panels: Vec<&str> = node.bindings.iter().map(|b| b.panel.as_str()).collect();
+    assert_eq!(panels, ["buy", "price", "title"]);
+    assert_eq!(
+        (node.bindings[0].visible, node.bindings[0].press),
+        (Some(true), true)
+    );
+    assert_eq!(node.bindings[1].text.as_deref(), Some("500"));
+    assert_eq!(node.bindings[2].token.as_deref(), Some("#Shop_Title"));
+    assert_eq!(node.bindings[2].classes, ["big", "lit"]);
+    assert_eq!(
+        node.bindings[2].image.as_deref(),
+        Some("file://{images}/hud/icon.png")
+    );
+    assert_eq!(node.bindings[2].variables.len(), 1);
+    assert_eq!(
+        (
+            node.bindings[2].variables[0].key.as_str(),
+            node.bindings[2].variables[0].value.as_str()
+        ),
+        ("name", "Haze")
+    );
+
+    // Bound panel press runs its own handler; other action falls through.
+    send(
+        make.clone(),
+        &events,
+        "UiPress",
+        &UiPressEvent {
+            player,
+            node: node.id.clone(),
+            action: "buy".to_owned(),
+            payload: String::new(),
+        },
+    );
+    send(
+        make.clone(),
+        &events,
+        "UiPress",
+        &UiPressEvent {
+            player,
+            node: node.id.clone(),
+            action: "price".to_owned(),
+            payload: "42".to_owned(),
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(1.0));
+    assert_eq!(
+        *lines.borrow(),
+        ["player 2 buy:v1", "player 2 action:price:42"]
+    );
+    lines.borrow_mut().clear();
+
+    // Redrawing with identical wire nodes and a new closure sends nothing,
+    // yet runs the new closure on press.
+    assert!(draw_layout("v2"));
+    assert!(drawn(&calls).is_empty());
+    send(
+        make.clone(),
+        &events,
+        "UiPress",
+        &UiPressEvent {
+            player,
+            node: node.id.clone(),
+            action: "buy".to_owned(),
+            payload: String::new(),
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(2.0));
+    assert_eq!(*lines.borrow(), ["player 2 buy:v2"]);
+}
+
+/// Timelines ride the root node, raise their run counter on every play, and
+/// leave the root on cancel.
+#[test]
+fn a_timeline_rides_the_root_and_leaves_on_cancel() {
+    use crate::ui::*;
+
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(3);
+
+    // Cancelling an absent timeline returns true without drawing.
+    assert!(cancel_timeline(player, "intro"));
+    assert!(drawn(&calls).is_empty());
+
+    let steps = [TimelineStep {
+        at: 0.5,
+        measure: "card".to_owned(),
+        classes: vec!["lit".to_owned()],
+        style: Some(Style {
+            opacity: Some(0.8),
+            ..Default::default()
+        }),
+        sound: "UI.Tick".to_owned(),
+        seconds: 0.25,
+    }];
+    assert!(play_timeline(player, "intro", TimelineClock::Game, &steps));
+    let first_change = drawn(&calls).remove(0).1;
+    let root = first_change.set.iter().find(|n| n.id.is_empty()).unwrap();
+    assert_eq!(root.timelines.len(), 1);
+    let first_run = root.timelines[0].run;
+    assert_eq!(root.timelines[0].id, "intro");
+    assert_eq!(root.timelines[0].clock, TimelineClock::Game);
+    assert_eq!(root.timelines[0].steps, steps);
+
+    // Playing the same id again increments run.
+    assert!(play_timeline(player, "intro", TimelineClock::Wall, &steps));
+    let second_change = drawn(&calls).remove(0).1;
+    let root = second_change.set.iter().find(|n| n.id.is_empty()).unwrap();
+    assert!(root.timelines[0].run > first_run);
+    assert_eq!(root.timelines[0].clock, TimelineClock::Wall);
+
+    // Cancelling removes the timeline from the root.
+    assert!(cancel_timeline(player, "intro"));
+    let third_change = drawn(&calls).remove(0).1;
+    let root = third_change.set.iter().find(|n| n.id.is_empty()).unwrap();
+    assert!(root.timelines.is_empty());
+}
+
+/// Range inputs encode handles and route Pressed/Released/Cancelled to on_hold,
+/// Moved to on_move only, and Released to on_change; game actions follow
+/// ExtraInfo and ignore Moved.
+#[test]
+fn range_inputs_report_holds_moves_and_releases() {
+    use crate::ui::*;
+
+    let lines = Lines::default();
+    let held = lines.clone();
+    let make = move || Menu { lines: held };
+    let events = events!(make);
+    send(make.clone(), &events, "Start", &StartEvent::default());
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(2);
+
+    assert!(show(
+        player,
+        ui! {
+            <range
+                handles={[
+                    RangeHandle { name: "min".to_owned(), value: 0.1 },
+                    RangeHandle { name: "max".to_owned(), value: 0.9 },
+                ]}
+                step={0.1}
+                on_hold={|m: &mut Menu, _, handle, phase| {
+                    m.lines.borrow_mut().push(format!("hold:{handle}:{phase:?}"));
+                }}
+                on_move={|m: &mut Menu, _, values| {
+                    m.lines.borrow_mut().push(format!("move:{values:?}"));
+                }}
+                on_change={|m: &mut Menu, _, values| {
+                    m.lines.borrow_mut().push(format!("change:{values:?}"));
+                }}
+            />
+        }
+    ));
+    let first = drawn(&calls).remove(0).1;
+    let range_node = first.set.iter().find(|n| n.kind == Kind::Input).unwrap();
+    assert!(matches!(
+        &range_node.input,
+        Some(NodeInput::Range(r)) if r.handles.len() == 2 && r.step == 0.1
+    ));
+
+    for event in [
+        RangeEvent {
+            phase: ActionPhase::Pressed,
+            handle: "max".to_owned(),
+            values: Vec::new(),
+        },
+        RangeEvent {
+            phase: ActionPhase::Moved,
+            handle: "max".to_owned(),
+            values: vec![0.1, 0.7],
+        },
+        RangeEvent {
+            phase: ActionPhase::Released,
+            handle: "max".to_owned(),
+            values: vec![0.1, 0.5],
+        },
+    ] {
+        send(
+            make.clone(),
+            &events,
+            "UiInput",
+            &UiInputEvent {
+                player,
+                node: range_node.id.clone(),
+                value: Some(UiInputEventValue::Range(event)),
+            },
+        );
+    }
+    send(make.clone(), &events, "Frame", &at(1.0));
+    assert_eq!(
+        *lines.borrow(),
+        [
+            "hold:max:Pressed",
+            "move:[0.1, 0.7]",
+            "hold:max:Released",
+            "change:[0.1, 0.5]",
+        ]
+    );
+    lines.borrow_mut().clear();
+
+    // ExtraInfo action reaches follow_action; Moved is ignored for actions.
+    assert!(follow_action(
+        player,
+        GameAction::ExtraInfo,
+        |m: &mut Menu, _, phase| {
+            m.lines.borrow_mut().push(format!("extra:{phase:?}"));
+        }
+    ));
+    let _ = drawn(&calls);
+    for phase in [
+        ActionPhase::Pressed,
+        ActionPhase::Moved,
+        ActionPhase::Released,
+    ] {
+        send(
+            make.clone(),
+            &events,
+            "UiAction",
+            &UiActionEvent {
+                player,
+                action: GameAction::ExtraInfo,
+                phase,
+            },
+        );
+    }
+    send(make.clone(), &events, "Frame", &at(2.0));
+    assert_eq!(*lines.borrow(), ["extra:Pressed", "extra:Released"]);
+}
+
+/// Overlay and placement follows survive hide and end only when stopped
+/// explicitly.
+#[test]
+fn follows_outlive_hide_and_end_only_through_their_own_calls() {
+    use crate::ui::*;
+
+    let lines = Lines::default();
+    let held = lines.clone();
+    let make = move || Menu { lines: held };
+    let events = events!(make);
+    send(make.clone(), &events, "Start", &StartEvent::default());
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(3);
+
+    assert!(follow_overlay(player, |m: &mut Menu, _, overlay| {
+        m.lines.borrow_mut().push(format!("overlay:{overlay:?}"));
+    }));
+    assert!(follow_placement(player, |_: &mut Menu, _, _| {}));
+    assert!(show(player, ui! { <label text="Hi" /> }));
+    let _ = drawn(&calls);
+
+    // hide sends a reset and then restores a root carrying both follows.
+    assert!(hide(player));
+    let sent = drawn(&calls);
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].1.reset && sent[0].1.set.is_empty());
+    let root = sent[1].1.set.iter().find(|n| n.id.is_empty()).unwrap();
+    assert!(root.follows_overlay && root.follows_placement);
+
+    // Overlay events still arrive after hide.
+    send(
+        make.clone(),
+        &events,
+        "UiOverlay",
+        &UiOverlayEvent {
+            player,
+            overlay: Overlay::Shop,
+        },
+    );
+    send(make.clone(), &events, "Frame", &at(1.0));
+    assert_eq!(*lines.borrow(), ["overlay:Shop"]);
+
+    // Stopping both clears the flags on the root.
+    assert!(ignore_overlay(player));
+    assert!(ignore_placement(player));
+    let cleared = drawn(&calls).pop().unwrap().1;
+    let root = cleared.set.iter().find(|n| n.id.is_empty()).unwrap();
+    assert!(!root.follows_overlay && !root.follows_placement);
+}
+
+/// The HUD choice controls (tabs, chips, stepper, switch) and danger action
+/// render with the kit's tokens and deliver their callbacks.
+#[test]
+fn hud_choice_controls_and_danger_action_draw_and_dispatch() {
+    use crate::ui::*;
+    use crate::{hud, theme};
+
+    let lines = Lines::default();
+    let held = lines.clone();
+    let make = move || Menu { lines: held };
+    let events = events!(make);
+    send(make.clone(), &events, "Start", &StartEvent::default());
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(1);
+
+    assert!(show(
+        player,
+        ui! {
+            <panel>
+                <hud::action text="Leave" danger on_press={Menu::ready} />
+                <hud::tabs
+                    tabs={["Map", "Rules"]}
+                    selected={0}
+                    on_select={|m: &mut Menu, _, idx| m.lines.borrow_mut().push(format!("tab:{idx}"))}
+                />
+                <hud::chips
+                    options={["Fast", "Normal"]}
+                    selected={1}
+                    on_select={|m: &mut Menu, _, idx| m.lines.borrow_mut().push(format!("chip:{idx}"))}
+                />
+                <hud::stepper
+                    value="10"
+                    on_step={|m: &mut Menu, _, step| m.lines.borrow_mut().push(format!("step:{step}"))}
+                />
+                <hud::switch
+                    on={false}
+                    on_toggle={|m: &mut Menu, _, next| m.lines.borrow_mut().push(format!("sw:{next}"))}
+                >"Sound"</hud::switch>
+            </panel>
+        }
+    ));
+    let screen = drawn(&calls).remove(0).1;
+    let node = |text: &str| screen.set.iter().find(|n| n.text == text).unwrap();
+    let parent = |id: &str| {
+        screen
+            .set
+            .iter()
+            .find(|n| n.children.iter().any(|c| c == id))
+            .unwrap()
+    };
+
+    // Danger action uses DANGER_EDGE / DANGER_WASH / DANGER.
+    let leave = parent(&node("Leave").id);
+    assert_eq!(leave.style.border_color, theme::DANGER_EDGE);
+    assert_eq!(
+        leave.hover.as_ref().map(|h| h.background),
+        Some(theme::DANGER_WASH)
+    );
+    assert_eq!(node("Leave").style.color, theme::DANGER);
+
+    // Chosen chip uses CHOSEN fill and ACCENT border.
+    let normal_chip = parent(&node("Normal").id);
+    assert_eq!(normal_chip.style.background, theme::CHOSEN);
+    assert_eq!(normal_chip.style.border_color, theme::ACCENT);
+
+    // Pressing tab 1, chip 0, left arrow, right arrow, and switch delivers
+    // the expected callback arguments.
+    let tab1 = parent(&parent(&node("Rules").id).id);
+    let chip0 = parent(&node("Fast").id);
+    let left_arrow = parent(&node("‹").id);
+    let right_arrow = parent(&node("›").id);
+    let sw = parent(&parent(&node("Sound").id).id);
+    for id in [&tab1.id, &chip0.id, &left_arrow.id, &right_arrow.id, &sw.id] {
+        send(
+            make.clone(),
+            &events,
+            "UiPress",
+            &UiPressEvent {
+                player,
+                node: id.clone(),
+                ..Default::default()
+            },
+        );
+    }
+    send(make.clone(), &events, "Frame", &at(1.0));
+    assert_eq!(
+        *lines.borrow(),
+        ["tab:1", "chip:0", "step:-1", "step:1", "sw:true"]
+    );
+}
+
+/// Generated host calls added in v0.1.116..v0.1.134 encode and decode cleanly.
+#[test]
+fn new_host_calls_encode_and_decode() {
+    let calls = answer(|method| {
+        let mut out = Vec::new();
+        if method == "StepState" {
+            let state = StepState::Running(StepRunning {
+                command: Some(7),
+                state: vec![1, 2, 3],
+            });
+            wire::nested(&mut out, 1, |out| state.encode(out));
+        }
+        Ok(out)
+    });
+
+    let player = Player::of(2);
+    assert!(hide_cues(&[CueRule {
+        sound: Some("player.melee.parry.shared".to_owned()),
+        viewers: vec![2],
+        ..Default::default()
+    }]));
+    assert!(player.watch_controllers(
+        true,
+        Some(&CommandBinding {
+            marker: Some(1u64 << 32),
+            ..Default::default()
+        })
+    ));
+    assert!(player.step_movement(Some(&[1, 2, 3])));
+    assert_eq!(
+        player.step_state(),
+        Some(StepState::Running(StepRunning {
+            command: Some(7),
+            state: vec![1, 2, 3],
+        }))
+    );
+    let sent = calls.borrow();
+    let methods: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(
+        methods,
+        ["HideCues", "WatchControllers", "StepMovement", "StepState"]
+    );
+}

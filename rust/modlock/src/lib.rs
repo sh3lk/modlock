@@ -48,8 +48,10 @@ pub mod ui;
 pub mod wire;
 
 mod bits;
+mod budget;
 mod bystander;
 mod cast;
+mod convar;
 mod ground;
 mod heroes;
 mod hook;
@@ -66,6 +68,8 @@ mod seating;
 mod services;
 mod spot;
 mod strays;
+mod surface;
+mod tasks;
 mod vector;
 
 #[allow(clippy::all)]
@@ -80,6 +84,7 @@ mod helper_tests;
 mod tests;
 
 pub use bits::{Buttons, Layers};
+pub use budget::late;
 pub use bystander::{
     hold_bystander, spectate_from, Spectating, BYSTANDER_STATES, PARKED_STATES, PARK_HEIGHT,
 };
@@ -88,6 +93,7 @@ pub use camera::{
     EntityCamera, EntityCameraOptions, ENTITY_CAMERA_SETTLE_SECONDS,
 };
 pub use cast::{Bots, Cast, HeroPick, Want};
+pub use convar::{hero_of, preferred_hero_later, query_convar_later, HIDEOUT_HERO_CONVAR};
 pub use generated::*;
 pub use ground::{ground, Ground};
 pub use heroes::{find_hero, hero_named, Hero, HEROES};
@@ -110,6 +116,11 @@ pub use spot::{
     decode_spot, encode_spot, load_spot, LoadedSpot, Placed, Spot, SpotObject, TRIGGERS,
 };
 pub use strays::{Stragglers, Strays, STRAGGLER_CONNECT_SECONDS, STRAY_GRACE_SECONDS};
+pub use surface::{
+    nearest_surface, plane_axes, surface_distance, world_ray, NearestSurfaceOptions, PlaneAxes,
+    Surface, SurfaceRay, SurfaceRayHit, SurfaceRayOptions, SurfaceTracker, SurfaceTrackerOptions,
+};
+pub use tasks::{task, Task};
 pub use ui::{
     chat_shown, show_chat_lines, show_speakers, ChatLines, ChatSpeaker, SpeakerLook, Speakers,
 };
@@ -117,12 +128,16 @@ pub use ui::{
 /// prelude holds what a mod names: the calls, their types and the events.
 pub mod prelude {
     pub use crate::bits::{Buttons, Layers};
+    pub use crate::budget::late;
     pub use crate::bystander::{hold_bystander, spectate_from, Spectating};
     pub use crate::camera::{
         camera_pulse, camera_shake, entity_camera, play_camera, set_orbit_camera, CameraMove,
         EntityCamera, EntityCameraOptions,
     };
     pub use crate::cast::{Bots, Cast, HeroPick, Want};
+    pub use crate::convar::{
+        hero_of, preferred_hero_later, query_convar_later, HIDEOUT_HERO_CONVAR,
+    };
     pub use crate::generated::*;
     pub use crate::ground::{ground, Ground};
     pub use crate::heroes::{find_hero, hero_named, Hero, HEROES};
@@ -150,6 +165,12 @@ pub mod prelude {
         decode_spot, encode_spot, load_spot, LoadedSpot, Placed, Spot, SpotObject,
     };
     pub use crate::strays::{Stragglers, Strays};
+    pub use crate::surface::{
+        nearest_surface, plane_axes, surface_distance, world_ray, NearestSurfaceOptions, PlaneAxes,
+        Surface, SurfaceRay, SurfaceRayHit, SurfaceRayOptions, SurfaceTracker,
+        SurfaceTrackerOptions,
+    };
+    pub use crate::tasks::{task, Task};
 }
 
 /// log! writes one line to the server log under the mod's name, formatted as

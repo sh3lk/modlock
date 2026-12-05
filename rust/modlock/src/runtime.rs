@@ -10,14 +10,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::generated::{
-    serve_mod, ChatEvent, CommandEvent, CommandResult, Connection, DamageEvent, DamageResult,
-    Events, FrameEvent, Mod, ModifierFiredEvent, Pawn, PlayerAwayEvent, PlayerReturnedEvent,
-    PlayersChangedEvent, PlayersResponse, RestoredEvent, ServiceCall, ServiceRepliedEvent,
-    StartEvent, StartResult, UiActionEvent, UiDocumentEvent, UiInputEvent, UiOverlayEvent,
-    UiPlacementEvent, UiPressEvent,
+    serve_mod, ChatEvent, CommandEvent, CommandResult, Connection, ConvarAnsweredEvent,
+    DamageEvent, DamageResult, Events, FrameEvent, Mod, ModifierFiredEvent, Pawn, PlayerAwayEvent,
+    PlayerReturnedEvent, PlayersChangedEvent, PlayersResponse, RestoredEvent, ServiceCall,
+    ServiceRepliedEvent, StartEvent, StartResult, UiActionEvent, UiDocumentEvent, UiInputEvent,
+    UiOverlayEvent, UiPlacementEvent, UiPressEvent, UiWindowEvent,
 };
 use crate::wire::{Error, Message};
-use crate::{host, seating, services, Player};
+use crate::{budget, convar, host, seating, services, Player};
 
 /// RESPAWNED is the game's modifier event for a hero entering play.
 const RESPAWNED: &str = "PLAYER_RESPAWNED";
@@ -122,6 +122,7 @@ pub(crate) struct Interface {
     pub acted: fn(&mut dyn Any, &UiActionEvent),
     pub overlaid: fn(&mut dyn Any, &UiOverlayEvent),
     pub placed: fn(&mut dyn Any, &UiPlacementEvent),
+    pub windowed: fn(&mut dyn Any, &UiWindowEvent),
     pub forget: fn(&mut dyn Any, &[Connection]),
     pub returned: fn(&mut dyn Any, Player),
 }
@@ -530,6 +531,7 @@ pub(crate) fn deliver<M: Mod + 'static>(
         }
         "Frame" => {
             let event = FrameEvent::decode(request)?;
+            budget::begin_frame(event.budget_microseconds);
             advance(m, event.time_seconds);
             if let Some(interface) = INTERFACE.get() {
                 (interface.tick)(m, event.time_seconds);
@@ -543,6 +545,7 @@ pub(crate) fn deliver<M: Mod + 'static>(
             // frame.
             m.frame(&event);
             seating::frame(event.time_seconds);
+            budget::end_frame();
         }
         // Claim a command that has a handler and run it with the next frame.
         // The server reads a client's commands under a CPU budget and drops
@@ -632,6 +635,14 @@ pub(crate) fn deliver<M: Mod + 'static>(
                 }
             });
         }
+        "UiWindow" => {
+            let event = UiWindowEvent::decode(request)?;
+            after(0.0, move |m: &mut M| {
+                if let Some(interface) = INTERFACE.get() {
+                    (interface.windowed)(m, &event);
+                }
+            });
+        }
         // Tell the mod of a respawn, then run the handlers of the event's
         // name.
         "ModifierFired" => {
@@ -673,6 +684,7 @@ pub(crate) fn deliver<M: Mod + 'static>(
         }
         "Serve" => services::answer(m, &ServiceCall::decode(request)?)?.encode(out),
         "ServiceReplied" => services::replied(m, ServiceRepliedEvent::decode(request)?),
+        "ConvarAnswered" => convar::answered(m, ConvarAnsweredEvent::decode(request)?),
         "PlayersChanged" => {
             let mut event = PlayersChangedEvent::decode(request)?;
             follow(&mut event);

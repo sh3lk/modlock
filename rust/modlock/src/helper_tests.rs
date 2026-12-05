@@ -438,7 +438,7 @@ fn entity_host() -> std::rc::Rc<Game> {
                 };
                 wire::message(&mut out, 1, &pawn);
             }
-            "CreateEntity" => {
+            "CreateEntity" | "OpenEntityCamera" => {
                 let entity = host.next_entity.get();
                 host.next_entity.set(entity + 1);
                 wire::uint32(&mut out, 1, entity);
@@ -455,92 +455,83 @@ fn entity_host() -> std::rc::Rc<Game> {
     game
 }
 
-/// An entity camera spawns a point_camera only its player receives, turns it
-/// with full roll and cleans up.
+/// An entity camera opens through the host, turns with full roll, updates FOV,
+/// settles after ENTITY_CAMERA_SETTLE_SECONDS, and closes cleanly via Unwatch.
 #[test]
-fn entity_camera_spawns_isolated_point_camera_with_roll_and_cleans_up() {
+fn entity_camera_opens_in_host_with_roll_and_cleans_up() {
     use crate::camera::EntityCameraOptions;
     use crate::wire::{self, Message};
-    use crate::{entity_camera, EntityOptions, EntityValue, FieldType, FieldValue, Player};
+    use crate::{entity_camera, Player};
 
-    /// INTRO is the modifier that routes the camera through the entity.
-    const INTRO: &str = "modifier_citadel_hideout_intro";
-
-    // Each request is compared with the bytes the game would read.
-    let hold = |active: bool| {
-        let mut out = Vec::new();
-        wire::int32(&mut out, 1, 5);
-        wire::string(&mut out, 2, INTRO);
-        wire::bool(&mut out, 3, active);
-        out
-    };
-    let pawn_hold = |entity: u32, active: bool| {
-        let mut out = Vec::new();
-        wire::uint32(&mut out, 1, entity);
-        wire::string(&mut out, 2, INTRO);
-        wire::bool(&mut out, 3, active);
-        out
-    };
-    let field = |entity: u32, class: &str, name: &str, kind: FieldType, value: Option<f64>| {
-        let mut out = Vec::new();
-        wire::uint32(&mut out, 1, entity);
-        wire::string(&mut out, 2, class);
-        wire::string(&mut out, 3, name);
-        wire::int32(&mut out, 4, kind as i32);
-        if let Some(value) = value {
-            wire::nested(&mut out, 5, |out| FieldValue::Number(value).encode(out));
-        }
-        out
-    };
-    let flags = |entity: u32, value: Option<f64>| {
-        field(entity, "CBaseEntity", "m_fFlags", FieldType::Uint32, value)
-    };
-    let removal = |entity: u32, modifier: &str| {
-        let mut out = Vec::new();
-        wire::uint32(&mut out, 1, entity);
-        wire::string(&mut out, 2, "RemoveModifier");
-        wire::nested(&mut out, 3, |out| {
-            EntityValue::Text(modifier.to_owned()).encode(out);
-        });
-        out
-    };
-    let audience = |entity: u32| {
-        let mut out = Vec::new();
-        wire::uint32(&mut out, 1, entity);
-        wire::packed(&mut out, 2, &[5], |out, slot| wire::raw::int32(out, *slot));
-        out
-    };
-
-    // A request names its entity first, and a move its facing third.
-    let entity_of = |request: &Vec<u8>| {
-        let mut r = wire::Reader::new(request);
-        let mut entity = 0;
-        while let Some((number, kind)) = r.field().unwrap() {
-            match number {
-                1 => entity = r.uint32(kind).unwrap(),
-                _ => r.skip(kind).unwrap(),
-            }
-        }
-        entity
-    };
-    let facing_of = |request: &Vec<u8>| {
-        let mut r = wire::Reader::new(request);
+    let decode_open = |request: &[u8]| {
+        let mut player = 0;
+        let mut position = Vector::default();
         let mut facing = Angles::default();
+        let mut fov = None;
+        let mut z_near = None;
+        let mut z_far = None;
+        let mut blend = None;
+        let mut keep_controls = None;
+        let mut r = wire::Reader::new(request);
         while let Some((number, kind)) = r.field().unwrap() {
             match number {
+                1 => player = r.int32(kind).unwrap(),
+                2 => position = Vector::decode(r.bytes(kind).unwrap()).unwrap(),
                 3 => facing = Angles::decode(r.bytes(kind).unwrap()).unwrap(),
+                4 => fov = Some(r.float(kind).unwrap()),
+                5 => z_near = Some(r.float(kind).unwrap()),
+                6 => z_far = Some(r.float(kind).unwrap()),
+                7 => blend = Some(r.bool(kind).unwrap()),
+                8 => keep_controls = Some(r.bool(kind).unwrap()),
                 _ => r.skip(kind).unwrap(),
             }
         }
-        facing
+        (
+            player,
+            position,
+            facing,
+            fov,
+            z_near,
+            z_far,
+            blend,
+            keep_controls,
+        )
     };
+    let decode_move = |request: &[u8]| {
+        let mut player = 0;
+        let mut position = None;
+        let mut facing = None;
+        let mut fov = None;
+        let mut r = wire::Reader::new(request);
+        while let Some((number, kind)) = r.field().unwrap() {
+            match number {
+                1 => player = r.int32(kind).unwrap(),
+                2 => position = Some(Vector::decode(r.bytes(kind).unwrap()).unwrap()),
+                3 => facing = Some(Angles::decode(r.bytes(kind).unwrap()).unwrap()),
+                4 => fov = Some(r.float(kind).unwrap()),
+                _ => r.skip(kind).unwrap(),
+            }
+        }
+        (player, position, facing, fov)
+    };
+    let decode_slot = |request: &[u8]| {
+        let mut player = 0;
+        let mut r = wire::Reader::new(request);
+        while let Some((number, kind)) = r.field().unwrap() {
+            match number {
+                1 => player = r.int32(kind).unwrap(),
+                _ => r.skip(kind).unwrap(),
+            }
+        }
+        player
+    };
+
     let turned = |pitch: f64, yaw: f64, roll: f64| Angles { pitch, yaw, roll };
     let level = EntityCameraOptions::default();
 
     let game = entity_host();
     let player = Player::of(5);
-    game.pawn_entity.set(77);
-    game.next_entity.set(200);
+    game.next_entity.set(300);
     let events = events!(Idle::default);
     let frame = |seconds: f64| {
         crate::tests::send(Idle::default, &events, "Frame", &crate::tests::at(seconds));
@@ -554,97 +545,67 @@ fn entity_camera_spawns_isolated_point_camera_with_roll_and_cleans_up() {
         fov: Some(105.0),
         z_near: Some(4.0),
         z_far: Some(16000.0),
-        ..EntityCameraOptions::default()
+        smooth: false,
+        keep_controls: true,
     };
     let cam = entity_camera(player, options).expect("the camera opened");
-    assert_eq!(cam.entity(), 200);
+    assert_eq!(cam.entity(), 300);
 
-    // It spawns intro_camera and pre_intro_camera, shows both to slot 5
-    // alone, and holds modifier_citadel_hideout_intro on the living hero.
-    let created: Vec<EntityOptions> = game
-        .requests("CreateEntity")
-        .iter()
-        .map(|request| EntityOptions::decode(request).unwrap())
-        .collect();
-    assert_eq!(created.len(), 2);
-    assert!(created
-        .iter()
-        .all(|made| made.designer_name == "point_camera"));
-    assert!(created
-        .iter()
-        .all(|made| made.transmit_always == Some(true)));
-    let key = |made: &EntityOptions, key: &str| {
-        let mut keys = made.key_values.iter();
-        keys.find(|held| held.key == key)
-            .and_then(|held| held.value.clone())
-    };
-    let named = |name: &str| Some(EntityValue::Text(name.to_owned()));
+    // Opening calls OpenEntityCamera once with all options forwarded.
+    let opens = game.requests("OpenEntityCamera");
+    assert_eq!(opens.len(), 1);
     assert_eq!(
-        [&created[0], &created[1]].map(|made| key(made, "targetname")),
-        [named("intro_camera"), named("pre_intro_camera")]
+        decode_open(&opens[0]),
+        (
+            5,
+            Vector::new(10.0, 20.0, 30.0),
+            turned(-15.0, 90.0, 45.0),
+            Some(105.0),
+            Some(4.0),
+            Some(16000.0),
+            Some(false),
+            Some(true),
+        )
     );
-    assert_eq!(key(&created[0], "FOV"), Some(EntityValue::Number(105.0)));
-    assert_eq!(
-        game.requests("ShowEntityOnlyTo"),
-        [audience(200), audience(201)]
-    );
-    assert_eq!(game.requests("HoldModifier"), [hold(true)]);
+    assert!(game.requests("CreateEntity").is_empty());
 
-    // Without keep_controls it leaves CBaseEntity.m_fFlags untouched, so a
-    // cinematic camera keeps FL_ATCONTROLS.
-    assert!(game.requests("ReadField").is_empty());
-    assert!(game.requests("WriteField").is_empty());
-
-    // A move sends full three-axis roll and over-the-top pitch to both
-    // cameras while pre_intro_camera is alive, and set_fov writes
-    // CPointCamera.m_FOV.
+    // move sends full three-axis roll and over-the-top pitch through
+    // MoveEntityCamera, and set_fov updates FOV alone.
     game.clear();
     assert!(cam.r#move(
         Vector::new(100.0, 200.0, 300.0),
-        turned(120.0, -45.0, 180.0)
+        turned(120.0, -45.0, 180.0),
     ));
-    let moves = game.requests("MoveEntity");
-    assert_eq!(moves.len(), 2);
-    assert_eq!(facing_of(&moves[0]), turned(120.0, -45.0, 180.0));
+    let moves = game.requests("MoveEntityCamera");
+    assert_eq!(moves.len(), 1);
+    assert_eq!(
+        decode_move(&moves[0]),
+        (
+            5,
+            Some(Vector::new(100.0, 200.0, 300.0)),
+            Some(turned(120.0, -45.0, 180.0)),
+            None,
+        )
+    );
 
     game.clear();
     assert!(cam.set_fov(115.0));
-    let fov = |entity: u32| {
-        let kind = FieldType::Float32;
-        field(entity, "CPointCamera", "m_FOV", kind, Some(115.0))
-    };
-    assert_eq!(game.requests("WriteField"), [fov(200), fov(201)]);
+    let fovs = game.requests("MoveEntityCamera");
+    assert_eq!(fovs.len(), 1);
+    assert_eq!(decode_move(&fovs[0]), (5, None, None, Some(115.0)));
 
-    // pre_intro_camera stays alive and keeps following intro_camera, since
-    // the game blends between the two for seconds after the camera opens.
-    // The camera reports settled once the game's opening blend has run out.
+    // settled stays false until ENTITY_CAMERA_SETTLE_SECONDS have passed.
     assert!(!cam.settled());
-    game.clear();
     frame(10.0);
     assert!(cam.settled());
-    assert!(game.requests("RemoveEntity").is_empty());
-    assert!(cam.r#move(Vector::new(1.0, 2.0, 3.0), turned(0.0, 0.0, -90.0)));
-    let moved: Vec<u32> = game.requests("MoveEntity").iter().map(entity_of).collect();
-    assert_eq!(moved, [200, 201]);
 
-    // stop releases the hold, fires RemoveModifier for both intro
-    // modifiers, removes both cameras, and stops once.
+    // stop closes the camera with Unwatch once; later calls do nothing.
     game.clear();
     assert!(cam.stop());
-    assert_eq!(game.requests("HoldModifier"), [hold(false)]);
-    assert_eq!(
-        game.requests("FireInput"),
-        [
-            removal(77, INTRO),
-            removal(77, "modifier_citadel_hideout_intro_exit")
-        ]
-    );
-    let removed: Vec<u32> = game
-        .requests("RemoveEntity")
-        .iter()
-        .map(entity_of)
-        .collect();
-    assert_eq!(removed, [201, 200]);
+    assert!(!cam.settled());
+    let unwatches = game.requests("Unwatch");
+    assert_eq!(unwatches.len(), 1);
+    assert_eq!(decode_slot(&unwatches[0]), 5);
 
     game.clear();
     assert!(cam.stop());
@@ -652,71 +613,170 @@ fn entity_camera_spawns_isolated_point_camera_with_roll_and_cleans_up() {
     assert!(!cam.set_fov(90.0));
     assert!(game.sent.borrow().is_empty());
 
-    // A smooth opening spawns only intro_camera.
+    // smooth: true forwards blend = true.
     game.clear();
-    let options = EntityCameraOptions {
-        smooth: true,
-        ..level
-    };
-    let smooth = entity_camera(player, options).expect("the camera opened");
-    assert_eq!(game.requests("CreateEntity").len(), 1);
+    let smooth = entity_camera(
+        player,
+        EntityCameraOptions {
+            smooth: true,
+            ..level
+        },
+    )
+    .expect("the camera opened");
+    let opens = game.requests("OpenEntityCamera");
+    assert_eq!(decode_open(&opens[0]).6, Some(true));
     smooth.stop();
 
-    // A refused HoldModifier, as on a hero that owns no ability yet, falls
-    // back to holding the modifier on the pawn itself, and stop releases
-    // that hold.
-    game.fail.set("HoldModifier");
-    game.clear();
-    let fallback = entity_camera(player, level).expect("the camera opened");
-    assert_eq!(game.requests("HoldEntityModifier"), [pawn_hold(77, true)]);
-    game.clear();
-    assert!(fallback.stop());
-    assert_eq!(game.requests("HoldEntityModifier"), [pawn_hold(77, false)]);
-
-    // Refused both ways, it cleans up both spawned cameras.
-    game.fail.set("HoldModifier,HoldEntityModifier");
-    game.clear();
+    // A refused OpenEntityCamera returns None.
+    game.fail.set("OpenEntityCamera");
     assert!(entity_camera(player, level).is_none());
-    assert_eq!(game.requests("RemoveEntity").len(), 2);
     game.fail.set("");
+}
 
-    // keep_controls clears FL_ATCONTROLS, 0x40, on CBaseEntity.m_fFlags
-    // while preserving the other bits.
-    game.pawn_entity.set(77);
-    game.pawn_flags.set(0x41);
-    game.clear();
-    let options = EntityCameraOptions {
-        keep_controls: true,
-        ..level
+/// SurfaceTracker measures flat surfaces into bounded rectangles, keeps them
+/// stable across frames, discovers multiple surfaces per frame, and
+/// nearest_surface / surface_distance compute exact clearances.
+#[test]
+fn surface_tracker_measures_and_caches_local_surfaces() {
+    use crate::{
+        nearest_surface, plane_axes, surface_distance, NearestSurfaceOptions, Surface,
+        SurfaceRayHit, SurfaceTracker, SurfaceTrackerOptions,
     };
-    let controlled = entity_camera(player, options).expect("the camera opened");
-    assert_eq!(game.requests("ReadField"), [flags(77, None)]);
-    assert_eq!(game.requests("WriteField"), [flags(77, Some(1.0))]);
 
-    // A move on the same pawn that finds FL_ATCONTROLS clear writes nothing.
-    game.pawn_flags.set(0x01);
-    game.clear();
-    controlled.r#move(Vector::new(1.0, 2.0, 3.0), Angles::default());
-    assert!(game.requests("WriteField").is_empty());
+    // plane_axes returns an orthonormal in-plane basis for level and vertical
+    // planes alike.
+    for normal in [
+        Vector::new(0.0, 0.0, 1.0),
+        Vector::new(1.0, 0.0, 0.0),
+        Vector::new(0.0, -1.0, 0.0),
+    ] {
+        let axes = plane_axes(normal);
+        assert!((axes.u.length() - 1.0).abs() < 1e-5);
+        assert!((axes.v.length() - 1.0).abs() < 1e-5);
+        assert!(axes.u.dot(normal).abs() < 1e-5);
+        assert!(axes.v.dot(normal).abs() < 1e-5);
+        assert!(axes.u.dot(axes.v).abs() < 1e-5);
+    }
 
-    // The modifier attaching again to the same pawn, as after a respawn,
-    // sets FL_ATCONTROLS again, and the next move clears it.
-    game.pawn_flags.set(0x41);
-    game.clear();
-    controlled.r#move(Vector::new(1.0, 2.0, 3.0), Angles::default());
-    assert_eq!(game.requests("WriteField"), [flags(77, Some(1.0))]);
+    // Ray against a horizontal floor z = 0 ending at x = max_x.
+    let floor_ray = |max_x: f64| {
+        Box::new(move |from: Vector, to: Vector| -> Option<SurfaceRayHit> {
+            let dz = to.z - from.z;
+            if dz.abs() < 1e-9 {
+                return None;
+            }
+            let t = -from.z / dz;
+            if !(0.0..=1.0).contains(&t) {
+                return None;
+            }
+            let x = from.x + (to.x - from.x) * t;
+            let y = from.y + (to.y - from.y) * t;
+            if x > max_x {
+                return None;
+            }
+            Some(SurfaceRayHit {
+                position: Vector::new(x, y, 0.0),
+                normal: Vector::new(0.0, 0.0, 1.0),
+            })
+        })
+    };
 
-    // A respawn to a new pawn handle clears FL_ATCONTROLS on the new pawn.
-    game.pawn_entity.set(88);
-    game.pawn_flags.set(0x45);
-    game.clear();
-    controlled.r#move(Vector::new(4.0, 5.0, 6.0), Angles::default());
-    assert_eq!(game.requests("WriteField"), [flags(88, Some(5.0))]);
-    controlled.stop();
+    // A bounded floor is measured once and stays stable on later frames.
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(floor_ray(300.0)),
+        ..SurfaceTrackerOptions::default()
+    });
+    assert!(tracker.prepare(Vector::new(0.0, 0.0, 20.0), Vector::default(), 8.0));
+    assert_eq!(tracker.surfaces().len(), 1);
+    let edge = tracker.surfaces()[0].centre.x + tracker.surfaces()[0].half[0];
+    assert!(edge > 259.0 && edge <= 301.0, "edge={edge}");
+    let first_surface = tracker.surfaces()[0];
+    assert!(tracker.traces > 0);
 
-    // It opens no camera for a player with no hero.
-    game.pawn_entity.set(0);
-    assert!(entity_camera(player, level).is_none());
+    assert!(!tracker.prepare(
+        Vector::new(50.0, 10.0, 30.0),
+        Vector::new(100.0, 0.0, 0.0),
+        8.0,
+    ));
+    assert_eq!(tracker.surfaces()[0], first_surface);
+
+    // clear drops held surfaces without resetting the trace counter.
+    let traces = tracker.traces;
+    tracker.clear();
+    assert!(tracker.surfaces().is_empty());
+    assert_eq!(tracker.traces, traces);
+
+    // A corner (floor z = 0 plus wall x = 100) discovers both surfaces in one
+    // prepare call.
+    let corner_ray = Box::new(|from: Vector, to: Vector| -> Option<SurfaceRayHit> {
+        let mut best: Option<(f64, SurfaceRayHit)> = None;
+        let dz = to.z - from.z;
+        if dz.abs() > 1e-9 {
+            let t = -from.z / dz;
+            if (0.0..=1.0).contains(&t) {
+                let x = from.x + (to.x - from.x) * t;
+                let y = from.y + (to.y - from.y) * t;
+                if x <= 100.0 {
+                    best = Some((
+                        t,
+                        SurfaceRayHit {
+                            position: Vector::new(x, y, 0.0),
+                            normal: Vector::new(0.0, 0.0, 1.0),
+                        },
+                    ));
+                }
+            }
+        }
+        let dx = to.x - from.x;
+        if dx.abs() > 1e-9 {
+            let t = (100.0 - from.x) / dx;
+            if (0.0..=1.0).contains(&t) {
+                let y = from.y + (to.y - from.y) * t;
+                let z = from.z + (to.z - from.z) * t;
+                if z >= 0.0 && best.as_ref().is_none_or(|(bt, _)| t < *bt) {
+                    best = Some((
+                        t,
+                        SurfaceRayHit {
+                            position: Vector::new(100.0, y, z),
+                            normal: Vector::new(-1.0, 0.0, 0.0),
+                        },
+                    ));
+                }
+            }
+        }
+        best.map(|(_, hit)| hit)
+    });
+    let mut corner = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(corner_ray),
+        ..SurfaceTrackerOptions::default()
+    });
+    assert!(corner.prepare(
+        Vector::new(80.0, 0.0, 20.0),
+        Vector::new(200.0, 0.0, 0.0),
+        8.0,
+    ));
+    assert_eq!(corner.surfaces().len(), 2);
+
+    // nearest_surface and surface_distance compute exact clearances.
+    let near = nearest_surface(
+        Vector::new(0.0, 0.0, 25.0),
+        100.0,
+        NearestSurfaceOptions {
+            ray: Some(floor_ray(1000.0)),
+            ..NearestSurfaceOptions::default()
+        },
+    )
+    .expect("hit floor");
+    assert!((near - 25.0).abs() < 1e-4, "near={near}");
+
+    let floor = Surface {
+        normal: Vector::new(0.0, 0.0, 1.0),
+        distance: 0.0,
+        centre: Vector::default(),
+        half: [100.0, 100.0],
+    };
+    let dist = surface_distance(&floor, Vector::new(130.0, 0.0, 40.0));
+    assert!((dist - 50.0).abs() < 1e-4, "dist={dist}");
 }
 
 /// A mode's Cast makes a member for each human who finished joining, ends it
