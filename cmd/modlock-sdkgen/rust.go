@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"iter"
 	"strings"
 	"unicode"
 
@@ -53,38 +54,33 @@ var rustKinds = map[descriptorpb.FieldDescriptorProto_Type]rustKind{
 	descriptorpb.FieldDescriptorProto_TYPE_ENUM:    {"int32", "VARINT", ""},
 }
 
-// rustWriter writes the Rust library's generated module.
-type rustWriter struct {
-	*directions
-	s     *schema
-	out   bytes.Buffer
-	calls []*call
-	// types reaches every message and enum the module declares.
-	types reach
-	// names holds the schema name of each type the module declares by its
-	// Rust name, which drops the underscores of a nested name.
-	names map[string]string
-	// absent holds each single message field of the services outside Modlock,
+// rustBindings is the immutable Rust-specific projection of resolved calls.
+type rustBindings struct {
+	// rustEnums traverses the enums the Rust module declares in schema order.
+	rustEnums iter.Seq[*enum]
+	// rustMessages traverses the messages the Rust module declares in schema order.
+	rustMessages iter.Seq[*message]
+	// rustAbsent holds each single message field of the services outside Modlock,
 	// which is None when a reply leaves it out, as protobuf's presence has it,
 	// and each field of rustPresent, which is None until a mod sets it.
-	absent map[*field]bool
-	// spared holds each name of rustSpare the schema has a field for.
-	spared map[string]bool
+	rustAbsent map[*field]bool
+	// startResult is the StartResult message whose boolean fields ask for events.
+	startResult *message
 }
 
-// writeRust returns rust/modlock/src/host.gen.rs.
-func writeRust(s *schema) ([]byte, error) {
-	calls, err := s.calls()
-	if err != nil {
-		return nil, err
+// bindRust resolves the declarations and field presence used by Rust.
+func (s *schema) bindRust(calls []*call) (*rustBindings, error) {
+	absent := map[*field]bool{}
+	var services reach
+	for _, m := range s.services {
+		services.add(m)
 	}
-	w := &rustWriter{directions: s.directions(calls), s: s, calls: calls, names: map[string]string{}, absent: map[*field]bool{}, spared: map[string]bool{}}
-	s.serviceAbsent(w.absent)
+	services.markAbsent(absent)
 	present := 0
 	for _, m := range s.messageOrder {
 		for _, f := range m.fields {
 			if rustPresent[m.name+"."+f.name] {
-				w.absent[f] = true
+				absent[f] = true
 				present++
 			}
 		}
@@ -96,67 +92,95 @@ func writeRust(s *schema) ([]byte, error) {
 	// Reach the vector types, what the calls and events carry, what the
 	// handwritten library sends for the calls it makes itself, and the
 	// messages of the services outside Modlock.
+	var types reach
 	for _, name := range []string{".modlock.geometry.Vec3", ".modlock.geometry.EulerAngles"} {
 		m := s.messages[name]
 		if m == nil {
 			return nil, fmt.Errorf("the schema lacks %s", name)
 		}
-		w.types.add(m)
+		types.add(m)
 	}
 	for _, c := range calls {
 		if c.options {
-			w.types.add(c.method.request)
+			types.add(c.method.request)
 		}
 		for _, p := range c.params {
 			for _, f := range p.fields() {
-				w.types.addField(f)
+				types.addField(f)
 			}
 		}
 		if c.result != nil {
-			w.types.addField(c.result)
+			types.addField(c.result)
 		}
 	}
 	for _, m := range s.mod.methods {
-		w.types.add(m.request)
-		w.types.add(m.response)
+		types.add(m.request)
+		types.add(m.response)
 	}
 	for _, m := range s.host.methods {
 		if skipped[m.name] {
-			w.types.add(m.request)
-			w.types.add(m.response)
+			types.add(m.request)
+			types.add(m.response)
 		}
 	}
 	for _, m := range s.services {
-		w.types.add(m)
+		types.add(m)
 	}
+
+	return &rustBindings{
+		rustEnums:    selected(s.enumOrder, set(types.enums)),
+		rustMessages: selected(s.messageOrder, set(types.messages)),
+		rustAbsent:   absent,
+		startResult:  s.messages[".modlock.wasm.StartResult"],
+	}, nil
+}
+
+// rustWriter writes the Rust library's generated module.
+type rustWriter struct {
+	*directions
+	b   *bindings
+	out bytes.Buffer
+	// names holds the schema name of each type the module declares by its
+	// Rust name, which drops the underscores of a nested name.
+	names map[string]string
+	// absent holds each field that stays Option in Rust.
+	absent map[*field]bool
+	// spared holds each name of rustSpare the schema has a field for.
+	spared map[string]bool
+}
+
+// writeRust returns rust/modlock/src/host.gen.rs.
+func writeRust(b *bindings) ([]byte, error) {
+	w := &rustWriter{directions: b.directions, b: b, names: map[string]string{}, absent: b.rustAbsent, spared: map[string]bool{}}
 
 	// Write the types in schema order, then the classes, calls and events.
 	w.out.WriteString(rustPreamble)
-	for _, e := range s.enumOrder {
-		if w.types.seen[e] {
-			if err := w.declare(rustType(e.name), e.full); err != nil {
-				return nil, err
-			}
-			w.writeEnum(e)
+	for e := range b.rustEnums {
+		if err := w.declare(rustType(e.name), e.full); err != nil {
+			return nil, err
 		}
+		w.writeEnum(e)
 	}
-	for _, m := range s.messageOrder {
-		if !w.types.seen[m] || m.isEmpty() {
+	for m := range b.rustMessages {
+		if m.isEmpty() {
 			continue
 		}
 		if err := w.declare(w.messageName(m), m.full); err != nil {
 			return nil, err
 		}
 		if m.isUnion() {
-			err = w.writeUnion(m)
+			err := w.writeUnion(m)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", m.name, err)
+			}
 		} else {
-			err = w.writeStruct(m)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", m.name, err)
+			err := w.writeStruct(m)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", m.name, err)
+			}
 		}
 	}
-	for _, c := range calls {
+	for _, c := range b.calls {
 		for _, p := range c.params {
 			if p.oneof == nil {
 				continue
@@ -173,7 +197,7 @@ func writeRust(s *schema) ([]byte, error) {
 			return nil, err
 		}
 	}
-	for _, c := range calls {
+	for _, c := range b.calls {
 		if c.class == nil {
 			if err := w.writeCall(c, 0); err != nil {
 				return nil, fmt.Errorf("%s: %w", c.method.name, err)
@@ -501,6 +525,7 @@ var rustSpare = map[string]bool{
 	"Node.enter": true,
 	"Node.exit":  true,
 	"Node.cycle": true,
+	"Node.list":  true,
 }
 
 // rustPresent are the single message fields whose receiver tells a message
@@ -515,6 +540,10 @@ var rustPresent = map[string]bool{
 	"Node.clock":          true,
 	"Node.menu":           true,
 	"Node.document_input": true,
+	"List.focus_style":    true,
+	"List.selected_style": true,
+	"Binding.style":       true,
+	"TimelineStep.style":  true,
 	"Style.margin":        true,
 	"Style.padding":       true,
 	"Style.gradient":      true,
@@ -841,7 +870,7 @@ func (w *rustWriter) writeClass(c *class) error {
 	}
 	w.line(0, "impl %s {", c.name)
 	first := true
-	for _, call := range w.calls {
+	for _, call := range w.b.calls {
 		if call.class != c {
 			continue
 		}
@@ -1070,12 +1099,14 @@ var rustHandled = map[string]bool{
 	"ModifierFired":  true,
 	"Serve":          true,
 	"ServiceReplied": true,
+	"ConvarAnswered": true,
 	"UiPress":        true,
 	"UiInput":        true,
 	"UiDocument":     true,
 	"UiAction":       true,
 	"UiOverlay":      true,
 	"UiPlacement":    true,
+	"UiWindow":       true,
 }
 
 // rustMade are the events the handwritten library makes from the game's. Each
@@ -1156,7 +1187,7 @@ func (w *rustWriter) call(h handler, handle string, arguments ...string) string 
 func (w *rustWriter) writeMod() error {
 	// Sort the events into the ones the game always sends and the ones a mod
 	// asks for, by trait in schema order.
-	wants := w.s.messages[".modlock.wasm.StartResult"]
+	wants := w.b.startResult
 	if wants == nil {
 		return fmt.Errorf("the schema lacks StartResult")
 	}
@@ -1164,7 +1195,7 @@ func (w *rustWriter) writeMod() error {
 	var traits []string
 	byTrait := map[string][]handler{}
 	handled := 0
-	for _, m := range w.s.mod.methods {
+	for _, m := range w.b.events {
 		if m.request.isUnion() || m.response.isUnion() {
 			return fmt.Errorf("%s: an event carries a message, not a union", m.name)
 		}
@@ -1402,9 +1433,9 @@ func (w *rustWriter) writeRoundTrip() {
 	w.line(0, "pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire::Error>> {")
 	w.line(1, "let mut out = Vec::new();")
 	w.line(1, "let decoded = match name {")
-	for _, m := range w.s.messageOrder {
+	for m := range w.b.rustMessages {
 		switch {
-		case !w.types.seen[m] || m.isEmpty() || w.omitted[m] != nil:
+		case m.isEmpty() || w.omitted[m] != nil:
 		case m.isUnion():
 			w.line(2, "%q => %s::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),", m.name, w.messageName(m))
 		default:
@@ -1460,7 +1491,7 @@ func rustIdent(name string) string {
 
 // writeRustHeroes returns rust/modlock/src/heroes.gen.rs: the table of
 // released heroes, from the Go library's.
-func writeRustHeroes(*schema) ([]byte, error) {
+func writeRustHeroes(*bindings) ([]byte, error) {
 	var out bytes.Buffer
 	out.WriteString("// Code generated by modlock-sdkgen from mod/heroes.go. DO NOT EDIT.\n\n")
 	out.WriteString("use crate::heroes::Hero;\n\n")

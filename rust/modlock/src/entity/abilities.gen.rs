@@ -53,6 +53,10 @@ impl CCitadelBaseAbility {
         self.field("m_flStoppedCooldownRemaining")
     }
 
+    pub fn m_flDeferredCooldownStart(self) -> Field<f32> {
+        self.field("m_flDeferredCooldownStart")
+    }
+
     pub fn m_flCastCompletedTime(self) -> Field<f32> {
         self.field("m_flCastCompletedTime")
     }
@@ -275,10 +279,6 @@ impl CAbility_Fencer_Lunge {
         self.field("m_RecastEndTime")
     }
 
-    pub fn m_FirstCastTime(self) -> Field<f32> {
-        self.field("m_FirstCastTime")
-    }
-
     pub fn m_eLungeDirection(self) -> Field<u8> {
         self.field("m_eLungeDirection")
     }
@@ -373,10 +373,6 @@ class!(CAbility_Mirage_Tornado: CCitadelBaseAbility);
 impl CAbility_Mirage_Tornado {
     pub fn m_RecastWindowEnd(self) -> Field<f32> {
         self.field("m_RecastWindowEnd")
-    }
-
-    pub fn m_FirstCastTime(self) -> Field<f32> {
-        self.field("m_FirstCastTime")
     }
 
     pub fn m_anglesCharging(self) -> Field<Angles> {
@@ -2511,10 +2507,6 @@ impl CCitadel_Ability_Fencer_ThrowBlade {
 
     pub fn m_tRecastEndTime(self) -> Field<f32> {
         self.field("m_tRecastEndTime")
-    }
-
-    pub fn m_tFirstCastTime(self) -> Field<f32> {
-        self.field("m_tFirstCastTime")
     }
 }
 

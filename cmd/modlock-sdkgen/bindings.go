@@ -29,6 +29,8 @@ type bindings struct {
 	enums iter.Seq[*enum]
 	// goBindings contains the protobuf alias and union projections.
 	*goBindings
+	// rustBindings contains the Rust declaration and presence projections.
+	*rustBindings
 	// absent identifies singular messages whose missing value stays absent.
 	absent map[*field]bool
 	// pythonEnums includes dictionary-only library enum tables.
@@ -68,8 +70,12 @@ func (s *schema) bind() (*bindings, error) {
 		return nil, err
 	}
 	d := s.directions(calls)
+	rb, err := s.bindRust(calls)
+	if err != nil {
+		return nil, err
+	}
 	b := &bindings{
-		directions: d, goBindings: s.bindGo(calls), file: s.file, calls: calls, events: s.mod.methods,
+		directions: d, goBindings: s.bindGo(calls), rustBindings: rb, file: s.file, calls: calls, events: s.mod.methods,
 		parts: s.parts, hostDoc: s.host.doc, modDoc: s.mod.doc,
 		messages: selected(s.messageOrder, d.inputs, d.outputs),
 		enums:    selected(s.enumOrder, d.enumsIn, d.enumsOut),
