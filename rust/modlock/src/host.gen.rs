@@ -125,7 +125,8 @@ pub enum ControllerStream {
     Unknown = 0,
     /// None means no client streams the player's controllers
     /// yet: none is linked, the link dropped, or the client has not answered
-    /// the watch. A mod sees no controllers.
+    /// the watch. A mod sees no controllers, and the player needs the client
+    /// running.
     None = 1,
     /// Live means frames arrive and the game has focus.
     Live = 2,
@@ -137,6 +138,14 @@ pub enum ControllerStream {
     /// within its deadline. The controllers keep their last state, so a short
     /// gap does not cut a held throttle; the mod decides what a long one means.
     Stale = 4,
+    /// Opening means the client answered and is starting its
+    /// reader. Starting can wait on a system prompt that controls access to
+    /// input devices, so an opening that lasts is the player's cue to allow it.
+    Opening = 5,
+    /// Unavailable means the client answered but cannot read
+    /// controllers on this PC, for the reason PlayerControllers gives, such as
+    /// SDL3 failing to load. The client tries again on the next watch.
+    Unavailable = 6,
 }
 
 impl ControllerStream {
@@ -149,6 +158,8 @@ impl ControllerStream {
             2 => Self::Live,
             3 => Self::Unfocused,
             4 => Self::Stale,
+            5 => Self::Opening,
+            6 => Self::Unavailable,
             _ => Self::Unknown,
         }
     }
@@ -222,6 +233,99 @@ impl GamepadButton {
             15 => Self::DpadRight,
             16 => Self::Misc,
             17 => Self::Touchpad,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// CommandAxis names one analog field of the player's user command
+/// (CBaseUserCmdPB) that a command binding can drive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum CommandAxis {
+    /// Unknown is no field; a binding entry naming it is ignored.
+    #[default]
+    Unknown = 0,
+    /// Forward is forwardmove.
+    Forward = 1,
+    /// Left is leftmove.
+    Left = 2,
+    /// Up is upmove.
+    Up = 3,
+    /// Roll is the roll of viewangles, its z component.
+    Roll = 4,
+}
+
+impl CommandAxis {
+    /// from_i32 returns the CommandAxis numbered number, or Unknown for a number the library
+    /// has no name for.
+    pub fn from_i32(number: i32) -> Self {
+        match number {
+            0 => Self::Unknown,
+            1 => Self::Forward,
+            2 => Self::Left,
+            3 => Self::Up,
+            4 => Self::Roll,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// GamepadAxis names one axis of the gamepad layout, as Gamepad carries it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum GamepadAxis {
+    /// Unknown is no axis; a binding entry naming it is ignored.
+    #[default]
+    Unknown = 0,
+    /// LeftX and the others are Gamepad's fields of that name.
+    LeftX = 1,
+    LeftY = 2,
+    RightX = 3,
+    RightY = 4,
+    LeftTrigger = 5,
+    RightTrigger = 6,
+}
+
+impl GamepadAxis {
+    /// from_i32 returns the GamepadAxis numbered number, or Unknown for a number the library
+    /// has no name for.
+    pub fn from_i32(number: i32) -> Self {
+        match number {
+            0 => Self::Unknown,
+            1 => Self::LeftX,
+            2 => Self::LeftY,
+            3 => Self::RightX,
+            4 => Self::RightY,
+            5 => Self::LeftTrigger,
+            6 => Self::RightTrigger,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// ThresholdDirection says which side of its threshold holds an axis button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum ThresholdDirection {
+    /// Unknown is no side; a binding entry naming it is
+    /// ignored.
+    #[default]
+    Unknown = 0,
+    /// Above holds the button at or above the threshold.
+    Above = 1,
+    /// Below holds the button at or below the threshold.
+    Below = 2,
+}
+
+impl ThresholdDirection {
+    /// from_i32 returns the ThresholdDirection numbered number, or Unknown for a number the library
+    /// has no name for.
+    pub fn from_i32(number: i32) -> Self {
+        match number {
+            0 => Self::Unknown,
+            1 => Self::Above,
+            2 => Self::Below,
             _ => Self::Unknown,
         }
     }
@@ -372,6 +476,43 @@ impl TextVerticalAlign {
             1 => Self::Center,
             2 => Self::Top,
             _ => Self::Bottom,
+        }
+    }
+}
+
+/// ConvarMiss says why a console variable query ended without a value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum ConvarMiss {
+    /// None is a query the client answered with the value.
+    #[default]
+    None = 0,
+    /// Timeout is a query that waited out its timeout. A reply the
+    /// host cannot read ends this way too, since it names no query.
+    Timeout = 1,
+    /// Left is a query whose player disconnected before the answer
+    /// arrived, or whose slot another player took.
+    Left = 2,
+    /// Refused is a query the client answered without a value: it
+    /// has no such variable, the name is a command, or the variable is protected.
+    Refused = 3,
+    /// Unavailable is a query the host could not send, as when the
+    /// player is a bot or not fully connected, or this game build cannot read
+    /// answers. The libraries report it when StartConvarQuery fails.
+    Unavailable = 4,
+}
+
+impl ConvarMiss {
+    /// from_i32 returns the ConvarMiss numbered number, or None for a number the library
+    /// has no name for.
+    pub fn from_i32(number: i32) -> Self {
+        match number {
+            0 => Self::None,
+            1 => Self::Timeout,
+            2 => Self::Left,
+            3 => Self::Refused,
+            4 => Self::Unavailable,
+            _ => Self::None,
         }
     }
 }
@@ -747,6 +888,30 @@ impl ClockFormat {
     }
 }
 
+/// TimelineClock is the clock a timeline runs on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum TimelineClock {
+    /// Wall runs on the player's own time, through the game's
+    /// pauses.
+    #[default]
+    Wall = 0,
+    /// Game holds while the game is paused, and runs on after.
+    Game = 1,
+}
+
+impl TimelineClock {
+    /// from_i32 returns the TimelineClock numbered number, or Wall for a number the library
+    /// has no name for.
+    pub fn from_i32(number: i32) -> Self {
+        match number {
+            0 => Self::Wall,
+            1 => Self::Game,
+            _ => Self::Wall,
+        }
+    }
+}
+
 /// Scaling fits a picture into its node's box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
@@ -832,6 +997,9 @@ pub enum GameAction {
     Unknown = 0,
     /// Scoreboard holds the game's Tab screen while it is held.
     Scoreboard = 1,
+    /// ExtraInfo shows the HUD's detail view while it is held. The
+    /// game reports it only as the gDetailView class on its HUD panels.
+    ExtraInfo = 2,
 }
 
 impl GameAction {
@@ -841,12 +1009,14 @@ impl GameAction {
         match number {
             0 => Self::Unknown,
             1 => Self::Scoreboard,
+            2 => Self::ExtraInfo,
             _ => Self::Unknown,
         }
     }
 }
 
-/// ActionPhase is where a press of a game action stands.
+/// ActionPhase is where a press stands: of a game action, or of a range's
+/// handle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum ActionPhase {
@@ -861,6 +1031,10 @@ pub enum ActionPhase {
     /// overlay took the player's input or the screen lost the HUD. The release
     /// that follows sends nothing.
     Cancelled = 3,
+    /// Moved reports where a range's handles stand while the
+    /// player still holds one, at most ten times a second. A game action never
+    /// moves.
+    Moved = 4,
 }
 
 impl ActionPhase {
@@ -872,6 +1046,7 @@ impl ActionPhase {
             1 => Self::Pressed,
             2 => Self::Released,
             3 => Self::Cancelled,
+            4 => Self::Moved,
             _ => Self::Unknown,
         }
     }
@@ -961,13 +1136,14 @@ pub enum HudPart {
     BrokerCountdown = 11,
     /// All is the whole of the game's HUD, for a screen that takes the
     /// player's whole view, such as a draft before the match. The mods' own
-    /// interfaces, Hyperline's, the game's tooltips and its chat stay.
+    /// interfaces, Hyperline's, the game's chat and the menus the player opens,
+    /// such as the escape menu and the shop, stay.
     All = 12,
     /// MinimapPlayers is every player's icon on the minimap, the
     /// player's own included. The map, its objectives and its hints stay.
     MinimapPlayers = 13,
     /// Inventory is the player's purchased items at the lower right of
-    /// their stats. The stats, souls and status icons stay.
+    /// their stats. The stats, souls, status icons and quickbuy stay.
     Inventory = 14,
     /// Crosshair is the crosshair with what the game draws in it: the
     /// reticle, the clip ring and ammo count, and the stamina pips. The ammo
@@ -985,6 +1161,50 @@ pub enum HudPart {
     /// control status applied to the player: stunned, silenced, disarmed, asleep
     /// or immobilized. Damage and healing numbers and items used stay.
     StatusIndicators = 18,
+    /// KillFeed is the feed of kills and other match events at the
+    /// upper right.
+    KillFeed = 19,
+    /// Objectives is the health of each team's objectives: the bars
+    /// under the top bar and the final objective's markers at the screen's
+    /// sides.
+    Objectives = 20,
+    /// Hints is the game's tips beside the crosshair, such as how to
+    /// use an ability or buy an item.
+    Hints = 21,
+    /// OffscreenAttackers is the markers at the edge of the screen
+    /// that point to an enemy who hurt the player from out of view. The
+    /// damage direction ring around the crosshair stays.
+    OffscreenAttackers = 22,
+    /// DamagedTarget is the hero badge and health bar the game shows
+    /// over the crosshair for the enemy the player last hurt, which names a
+    /// target the mod may keep hidden.
+    DamagedTarget = 23,
+    /// DamageReport is the report of the damage the player took and
+    /// dealt, which the game shows after a death.
+    DamageReport = 24,
+    /// TestingTools is the sandbox's test tools panel at the upper
+    /// right, with its hint to hold a key to open it.
+    TestingTools = 25,
+    /// PlaytestNotice is the notice the game shows over a playtest
+    /// build's HUD.
+    PlaytestNotice = 26,
+    /// ShopPrompt is the shop's sign and the prompt to open it that
+    /// the game shows while the player stands at a shop. The shop itself still
+    /// opens.
+    ShopPrompt = 27,
+    /// UnitMarkers is the markers with a distance that the game puts
+    /// over players and other units, such as a ping's target or a trooper the
+    /// player should follow.
+    UnitMarkers = 28,
+    /// FlexSlotNotice is the notice that a flex item slot unlocked.
+    /// The game's other notices stay.
+    FlexSlotNotice = 29,
+    /// AbilityReminders is the reminders under the abilities to hold a
+    /// key to unlock or upgrade an ability. The abilities stay.
+    AbilityReminders = 30,
+    /// Quickbuy is the bar beside the purchased items that shows the
+    /// next items the player marked to buy. The items stay.
+    Quickbuy = 31,
 }
 
 impl HudPart {
@@ -1011,6 +1231,19 @@ impl HudPart {
             16 => Self::CastFailed,
             17 => Self::EventIndicators,
             18 => Self::StatusIndicators,
+            19 => Self::KillFeed,
+            20 => Self::Objectives,
+            21 => Self::Hints,
+            22 => Self::OffscreenAttackers,
+            23 => Self::DamagedTarget,
+            24 => Self::DamageReport,
+            25 => Self::TestingTools,
+            26 => Self::PlaytestNotice,
+            27 => Self::ShopPrompt,
+            28 => Self::UnitMarkers,
+            29 => Self::FlexSlotNotice,
+            30 => Self::AbilityReminders,
+            31 => Self::Quickbuy,
             _ => Self::Unknown,
         }
     }
@@ -1053,6 +1286,9 @@ pub enum Kind {
     DocumentInput = 11,
     /// DocumentOutput shows selectable, non-editable plain text.
     DocumentOutput = 12,
+    /// List scrolls the keyed rows of its list, drawing each from the
+    /// list's row template. It lists no children.
+    List = 13,
 }
 
 impl Kind {
@@ -1073,6 +1309,7 @@ impl Kind {
             10 => Self::MenuClose,
             11 => Self::DocumentInput,
             12 => Self::DocumentOutput,
+            13 => Self::List,
             _ => Self::Panel,
         }
     }
@@ -2922,6 +3159,55 @@ impl Message for ScreenTiming {
     }
 }
 
+/// CueRule keeps one particle or sound the server starts from chosen players.
+/// The event that caused the cue still resolves; only who sees or hears it
+/// changes. A cue a player's own client predicts, such as their own parry,
+/// never comes from the server, so no rule reaches it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CueRule {
+    /// sound is a game sound event's name, such as player.melee.parry.shared.
+    /// A rule names a sound or a particle, never both.
+    pub sound: Option<String>,
+    /// particle_id is a particle system's 64-bit resource name, as the game sends
+    /// it in a particle create.
+    pub particle_id: Option<u64>,
+    /// source is the handle of the entity the cue plays on; unset matches any.
+    pub source: Option<u32>,
+    /// viewers are the player slots that do not get the cue; empty means every
+    /// player.
+    pub viewers: Vec<i32>,
+}
+
+impl Message for CueRule {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(v) = &self.sound {
+            wire::string(out, 1, v);
+        }
+        if let Some(v) = self.particle_id {
+            wire::fixed64(out, 2, v);
+        }
+        if let Some(v) = self.source {
+            wire::uint32(out, 3, v);
+        }
+        wire::packed(out, 4, &self.viewers, |out, v| wire::raw::int32(out, *v));
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.sound = Some(r.string(kind)?),
+                2 => message.particle_id = Some(r.fixed64(kind)?),
+                3 => message.source = Some(r.uint32(kind)?),
+                4 => r.repeated(kind, wire::VARINT, &mut message.viewers, |r, kind| Ok(r.int32(kind)?))?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
 /// FieldValue is one field's value. The host accepts any numeric case for a
 /// numeric type and answers with the case its type reads as: a boolean, a
 /// number for a type of 32 bits or less and a handle, an integer for a 64-bit
@@ -3534,6 +3820,254 @@ impl Message for ControllerState {
     }
 }
 
+/// AxisBinding drives one command axis from one device axis: a raw axis or
+/// an axis of the gamepad layer. Exactly one of Raw and Gamepad is set; an
+/// entry with neither or both is ignored.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AxisBinding {
+    /// axis is the command field the value goes to.
+    pub axis: CommandAxis,
+    /// raw is the index of a raw axis in ControllerState's axes. A radio
+    /// transmitter's channels are its raw axes.
+    pub raw: Option<u32>,
+    /// gamepad is an axis of the gamepad layer, -1 to 1, or 0 to 1 for a
+    /// trigger.
+    pub gamepad: Option<GamepadAxis>,
+    /// invert negates the value.
+    pub invert: Option<bool>,
+}
+
+impl Message for AxisBinding {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.axis as i32 != 0 {
+            wire::int32(out, 1, self.axis as i32);
+        }
+        if let Some(v) = self.raw {
+            wire::uint32(out, 2, v);
+        }
+        if let Some(v) = self.gamepad {
+            wire::int32(out, 3, v as i32);
+        }
+        if let Some(v) = self.invert {
+            wire::bool(out, 4, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.axis = CommandAxis::from_i32(r.int32(kind)?),
+                2 => message.raw = Some(r.uint32(kind)?),
+                3 => message.gamepad = Some(GamepadAxis::from_i32(r.int32(kind)?)),
+                4 => message.invert = Some(r.bool(kind)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// AxisThreshold reads an axis as a button, as a radio transmitter's two- and
+/// three-position switches report themselves as axes. The button goes down
+/// when the axis reaches the threshold from the released side, and up only
+/// once the axis has gone back past the threshold by the hysteresis, so noise
+/// around the threshold never toggles it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AxisThreshold {
+    /// raw and gamepad pick the axis read, as in AxisBinding: exactly one is
+    /// set.
+    pub raw: Option<u32>,
+    pub gamepad: Option<GamepadAxis>,
+    /// direction is the side of the threshold that holds the button.
+    pub direction: ThresholdDirection,
+    /// threshold is the axis value, -1 to 1, at which the button goes down.
+    pub threshold: f32,
+    /// hysteresis is how far, 0 to 2, the axis must go back past the threshold
+    /// before the button goes up.
+    pub hysteresis: Option<f32>,
+}
+
+impl Message for AxisThreshold {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(v) = self.raw {
+            wire::uint32(out, 1, v);
+        }
+        if let Some(v) = self.gamepad {
+            wire::int32(out, 2, v as i32);
+        }
+        if self.direction as i32 != 0 {
+            wire::int32(out, 3, self.direction as i32);
+        }
+        if self.threshold != 0.0 {
+            wire::float(out, 4, self.threshold);
+        }
+        if let Some(v) = self.hysteresis {
+            wire::float(out, 5, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.raw = Some(r.uint32(kind)?),
+                2 => message.gamepad = Some(GamepadAxis::from_i32(r.int32(kind)?)),
+                3 => message.direction = ThresholdDirection::from_i32(r.int32(kind)?),
+                4 => message.threshold = r.float(kind)?,
+                5 => message.hysteresis = Some(r.float(kind)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// HatPosition reads a hat as a button, held while the hat points any of the
+/// directions its mask names.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HatPosition {
+    /// hat is the index of the hat in ControllerState's hats.
+    pub hat: u32,
+    /// mask holds the directions, as ControllerState's hats encode them: 1 up,
+    /// 2 right, 4 down and 8 left.
+    pub mask: u32,
+}
+
+impl Message for HatPosition {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.hat != 0 {
+            wire::uint32(out, 1, self.hat);
+        }
+        if self.mask != 0 {
+            wire::uint32(out, 2, self.mask);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.hat = r.uint32(kind)?,
+                2 => message.mask = r.uint32(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// ButtonBinding holds command button bits while one device input is held:
+/// a raw button, a gamepad button, an axis past a threshold or a hat
+/// direction. Exactly one source is set; an entry with none or several is
+/// ignored.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ButtonBinding {
+    /// bits are the command's button bits (buttonstate1) the input holds.
+    pub bits: u64,
+    /// raw is the index of a raw button in ControllerState's buttons.
+    pub raw: Option<u32>,
+    /// gamepad is a button of the gamepad layer.
+    pub gamepad: Option<GamepadButton>,
+    /// threshold is an axis read as a button.
+    pub threshold: Option<AxisThreshold>,
+    /// hat is a hat read as a button.
+    pub hat: Option<HatPosition>,
+}
+
+impl Message for ButtonBinding {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.bits != 0 {
+            wire::uint64(out, 1, self.bits);
+        }
+        if let Some(v) = self.raw {
+            wire::uint32(out, 2, v);
+        }
+        if let Some(v) = self.gamepad {
+            wire::int32(out, 3, v as i32);
+        }
+        if let Some(v) = &self.threshold {
+            wire::message(out, 4, v);
+        }
+        if let Some(v) = &self.hat {
+            wire::message(out, 5, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.bits = r.uint64(kind)?,
+                2 => message.raw = Some(r.uint32(kind)?),
+                3 => message.gamepad = Some(GamepadButton::from_i32(r.int32(kind)?)),
+                4 => message.threshold = Some(AxisThreshold::decode(r.bytes(kind)?)?),
+                5 => message.hat = Some(HatPosition::decode(r.bytes(kind)?)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// CommandBinding maps one device's inputs to the fields of the player's user
+/// commands. The player's client applies it to each state it reads and hands
+/// the result to its host application, which may carry it in the commands the
+/// game sends, so the server receives the device's input with each command
+/// instead of a round trip later. Modlock itself writes nothing into the
+/// game.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommandBinding {
+    /// guid picks the device by its ControllerInfo guid. Empty picks the
+    /// attached device with the lowest id that has every input the binding
+    /// reads.
+    pub guid: Option<String>,
+    /// axes drives each command axis at most once; a later entry for the same
+    /// axis is ignored.
+    pub axes: Vec<AxisBinding>,
+    /// buttons holds command button bits.
+    pub buttons: Vec<ButtonBinding>,
+    /// marker holds button bits on every command the binding drives, so the
+    /// server can tell such a command from one without the device's input.
+    pub marker: Option<u64>,
+}
+
+impl Message for CommandBinding {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(v) = &self.guid {
+            wire::string(out, 1, v);
+        }
+        for v in &self.axes {
+            wire::message(out, 2, v);
+        }
+        for v in &self.buttons {
+            wire::message(out, 3, v);
+        }
+        if let Some(v) = self.marker {
+            wire::uint64(out, 4, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.guid = Some(r.string(kind)?),
+                2 => message.axes.push(AxisBinding::decode(r.bytes(kind)?)?),
+                3 => message.buttons.push(ButtonBinding::decode(r.bytes(kind)?)?),
+                4 => message.marker = Some(r.uint64(kind)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
 /// Controller is one device as a mod reads it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Controller {
@@ -3575,8 +4109,12 @@ pub struct PlayerControllers {
     pub player: Player,
     /// stream is the state of the stream that brings them.
     pub stream: ControllerStream,
-    /// controllers lists the player's devices, empty while stream is none.
+    /// controllers lists the player's devices, empty while stream is none,
+    /// opening or unavailable.
     pub controllers: Vec<Controller>,
+    /// reason says why the stream is unavailable, such as SDL3's load error,
+    /// and is empty in every other state.
+    pub reason: String,
 }
 
 impl Message for PlayerControllers {
@@ -3590,6 +4128,9 @@ impl Message for PlayerControllers {
         for v in &self.controllers {
             wire::message(out, 3, v);
         }
+        if !self.reason.is_empty() {
+            wire::string(out, 4, &self.reason);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -3600,6 +4141,7 @@ impl Message for PlayerControllers {
                 1 => message.player = Player::of(r.int32(kind)?),
                 2 => message.stream = ControllerStream::from_i32(r.int32(kind)?),
                 3 => message.controllers.push(Controller::decode(r.bytes(kind)?)?),
+                4 => message.reason = r.string(kind)?,
                 _ => r.skip(kind)?,
             }
         }
@@ -4034,6 +4576,103 @@ impl Message for DriveCommand {
     }
 }
 
+/// StepState is where a hero the step module took stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StepState {
+    /// Running is a hero the step module moves.
+    Running(StepRunning),
+    /// Failed is a hero the step module failed for. The game's own movement
+    /// moves it until the next StepMovement.
+    Failed(StepFailed),
+}
+
+impl StepState {
+    /// encode appends the StepState to out.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Running(v) => wire::message(out, 1, v),
+            Self::Failed(v) => wire::message(out, 2, v),
+        }
+    }
+
+    /// decode returns the StepState in data, or None when data holds no case.
+    pub fn decode(data: &[u8]) -> Result<Option<Self>, wire::Error> {
+        let mut value = None;
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => value = Some(Self::Running(StepRunning::decode(r.bytes(kind)?)?)),
+                2 => value = Some(Self::Failed(StepFailed::decode(r.bytes(kind)?)?)),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(value)
+    }
+}
+
+/// StepRunning is a hero the step module moves.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepRunning {
+    /// command is the number of the last command the module stepped, absent
+    /// before the first.
+    pub command: Option<i32>,
+    /// state is the state block after that command, or the starting block
+    /// before the first.
+    pub state: Vec<u8>,
+}
+
+impl Message for StepRunning {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(v) = self.command {
+            wire::int32(out, 1, v);
+        }
+        if !self.state.is_empty() {
+            wire::bytes(out, 2, &self.state);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.command = Some(r.int32(kind)?),
+                2 => message.state = r.bytes(kind)?.to_vec(),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// StepFailed is a hero the step module failed for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepFailed {
+    /// error says why: the module trapped, ran past its fuel, or returned a
+    /// motion or state block the host refused.
+    pub error: String,
+}
+
+impl Message for StepFailed {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.error.is_empty() {
+            wire::string(out, 1, &self.error);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.error = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
 /// NpcsRestoredEvent reports how a RestoreNpcs ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NpcsRestoredEvent {
@@ -4427,11 +5066,15 @@ pub struct ParticleOptions {
     pub position: Vector,
     /// facing is the effect's rotation.
     pub facing: Option<Angles>,
-    /// color tints the effect as 0xRRGGBBAA.
+    /// color tints the effect as 0xRRGGBBAA. The game writes it to tint_point
+    /// as red, green and blue from 0 to 255, for an effect that reads its
+    /// colour in that range. An effect that reads a colour from 0 to 1 turns
+    /// white; send its colour with point instead.
     pub color: Option<u32>,
     /// tint_point is the control point the color sets.
     pub tint_point: Option<i32>,
-    /// point sets one control point to a position, such as a beam's far end.
+    /// point sets one control point to a value, such as a beam's far end, or a
+    /// colour from 0 to 1 as x, y and z for red, green and blue.
     pub point: Option<ParticlePoint>,
     /// parent is the handle of an entity the effect follows, such as a hero's.
     pub parent: Option<u32>,
@@ -4645,6 +5288,51 @@ impl Message for RestoredEvent {
             match number {
                 1 => message.player = Player::of(r.int32(kind)?),
                 2 => message.error = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// ConvarAnsweredEvent ends one StartConvarQuery.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConvarAnsweredEvent {
+    /// query is the number StartConvarQuery returned.
+    pub query: u64,
+    /// player is the player whose client was asked.
+    pub player: Player,
+    /// value is the console variable's value as text, when miss is none.
+    pub value: String,
+    /// miss says why the query ended without a value.
+    pub miss: ConvarMiss,
+}
+
+impl Message for ConvarAnsweredEvent {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.query != 0 {
+            wire::uint64(out, 1, self.query);
+        }
+        if self.player.slot() != 0 {
+            wire::int32(out, 2, self.player.slot());
+        }
+        if !self.value.is_empty() {
+            wire::string(out, 3, &self.value);
+        }
+        if self.miss as i32 != 0 {
+            wire::int32(out, 4, self.miss as i32);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.query = r.uint64(kind)?,
+                2 => message.player = Player::of(r.int32(kind)?),
+                3 => message.value = r.string(kind)?,
+                4 => message.miss = ConvarMiss::from_i32(r.int32(kind)?),
                 _ => r.skip(kind)?,
             }
         }
@@ -4980,7 +5668,7 @@ pub struct Pawn {
     pub carrying_urn: Option<bool>,
     /// score is the player's scoreboard, absent when the game's scoreboard
     /// cannot be read.
-    pub score: Option<Score>,
+    pub score: Option<PlayerScore>,
     /// camera_position is where the player's camera was in their latest command,
     /// shoulder offset included; a ray from it along camera_angles passes
     /// through the reticle. Absent for a bot and on hosts that cannot read
@@ -5079,7 +5767,7 @@ impl Message for Pawn {
                 13 => message.eye_position = Vector::decode(r.bytes(kind)?)?,
                 14 => message.velocity = Vector::decode(r.bytes(kind)?)?,
                 15 => message.carrying_urn = Some(r.bool(kind)?),
-                16 => message.score = Some(Score::decode(r.bytes(kind)?)?),
+                16 => message.score = Some(PlayerScore::decode(r.bytes(kind)?)?),
                 17 => message.camera_position = Some(Vector::decode(r.bytes(kind)?)?),
                 18 => message.effective_max_health = Some(r.int32(kind)?),
                 19 => message.ability_points = r.int32(kind)?,
@@ -5091,10 +5779,10 @@ impl Message for Pawn {
     }
 }
 
-/// Score is one player's scoreboard counters since the match began, as the
-/// game counts them.
+/// PlayerScore is one player's scoreboard counters since the match began, as
+/// the game counts them.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Score {
+pub struct PlayerScore {
     pub kills: i32,
     pub deaths: i32,
     pub assists: i32,
@@ -5110,7 +5798,7 @@ pub struct Score {
     pub net_worth: i32,
 }
 
-impl Message for Score {
+impl Message for PlayerScore {
     fn encode(&self, out: &mut Vec<u8>) {
         if self.kills != 0 {
             wire::int32(out, 1, self.kills);
@@ -5911,10 +6599,11 @@ pub struct Node {
     pub hero_look: HeroLook,
     /// input is the control an input node draws and the value it holds. Each
     /// change the player makes reaches the mod as a UiInputEvent, which the host
-    /// checks against the control: a slider's range and step, a dropdown's
-    /// options, an entry's length. The renderer keeps the player's own edit
-    /// until a draw changes the value the node holds, so the mod's value is the
-    /// truth and a redraw for another reason does not undo a change in flight.
+    /// checks against the control: a slider's or a range's bounds and step, a
+    /// dropdown's options, an entry's length. The renderer keeps the player's
+    /// own edit until a draw changes the value the node holds, so the mod's
+    /// value is the truth and a redraw for another reason does not undo a
+    /// change in flight.
     pub input: Option<NodeInput>,
     /// token draws a label in the player's language: a token of the game's
     /// localization, such as "#Citadel_HeroName_Haze", shown in place of text.
@@ -5963,6 +6652,9 @@ pub struct Node {
     /// playing it, so a reloaded renderer plays nothing old, and plays a new UI
     /// lifetime's list from its start. The list keeps only the last few cues.
     pub cues: Vec<Cue>,
+    /// timelines are the root's timed presentations, by id; only the root's
+    /// list counts.
+    pub timelines: Vec<Timeline>,
     /// ability_bar_presses asks for clicks on the game's own ability bar: a click
     /// on the icon or the upgrade pips of the ability in slot N, 0 to 3, reaches
     /// the mod as a press of the node "ability:N", which no element's id can be.
@@ -6038,6 +6730,15 @@ pub struct Node {
     /// screen's size, the HUD's frame and the bounds of each measured node: once
     /// when the root starts to follow, then each time one of them changes.
     pub follows_placement: bool,
+    /// bindings set parts of a layout node's layout, which keeps the fonts, art
+    /// and localized strings its author drew: each binding names a panel by its
+    /// id within the layout, and the renderer sets only what the binding sets.
+    /// Only a layout node holds bindings, at most 64, each naming a different
+    /// panel.
+    pub bindings: Vec<Binding>,
+    /// list draws a list node's rows from one row template, building only the
+    /// rows near the list's visible box. Only a list node holds one.
+    pub list: Option<Box<List>>,
 }
 
 /// NodeInput is the input of a Node.
@@ -6047,6 +6748,7 @@ pub enum NodeInput {
     Slider(Slider),
     Toggle(Toggle),
     Dropdown(Dropdown),
+    Range(Range),
 }
 
 impl Message for Node {
@@ -6117,6 +6819,7 @@ impl Message for Node {
             Some(NodeInput::Slider(v)) => wire::message(out, 20, v),
             Some(NodeInput::Toggle(v)) => wire::message(out, 21, v),
             Some(NodeInput::Dropdown(v)) => wire::message(out, 22, v),
+            Some(NodeInput::Range(v)) => wire::message(out, 53, v),
             None => {}
         }
         if !self.token.is_empty() {
@@ -6151,6 +6854,9 @@ impl Message for Node {
         }
         for v in &self.cues {
             wire::message(out, 36, v);
+        }
+        for v in &self.timelines {
+            wire::message(out, 56, v);
         }
         if self.ability_bar_presses {
             wire::bool(out, 37, self.ability_bar_presses);
@@ -6198,6 +6904,12 @@ impl Message for Node {
         if self.follows_placement {
             wire::bool(out, 52, self.follows_placement);
         }
+        for v in &self.bindings {
+            wire::message(out, 54, v);
+        }
+        if let Some(v) = &self.list {
+            wire::message(out, 55, &**v);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -6230,6 +6942,7 @@ impl Message for Node {
                 20 => message.input = Some(NodeInput::Slider(Slider::decode(r.bytes(kind)?)?)),
                 21 => message.input = Some(NodeInput::Toggle(Toggle::decode(r.bytes(kind)?)?)),
                 22 => message.input = Some(NodeInput::Dropdown(Dropdown::decode(r.bytes(kind)?)?)),
+                53 => message.input = Some(NodeInput::Range(Range::decode(r.bytes(kind)?)?)),
                 23 => message.token = r.string(kind)?,
                 24 => message.variables.push(NodeVariablesEntry::decode(r.bytes(kind)?)?),
                 25 => message.steam_id = r.fixed64(kind)?,
@@ -6241,6 +6954,7 @@ impl Message for Node {
                 31 => message.free_cursor = r.bool(kind)?,
                 33 => message.free_cursor_asks = r.uint32(kind)?,
                 36 => message.cues.push(Cue::decode(r.bytes(kind)?)?),
+                56 => message.timelines.push(Timeline::decode(r.bytes(kind)?)?),
                 37 => message.ability_bar_presses = r.bool(kind)?,
                 38 => message.ability_display.push(AbilityRow::decode(r.bytes(kind)?)?),
                 39 => message.clock = Some(Clock::decode(r.bytes(kind)?)?),
@@ -6257,6 +6971,8 @@ impl Message for Node {
                 50 => message.measure = r.string(kind)?,
                 51 => message.frame = Frame::from_i32(r.int32(kind)?),
                 52 => message.follows_placement = r.bool(kind)?,
+                54 => message.bindings.push(Binding::decode(r.bytes(kind)?)?),
+                55 => message.list = Some(Box::new(List::decode(r.bytes(kind)?)?)),
                 _ => r.skip(kind)?,
             }
         }
@@ -6271,6 +6987,347 @@ pub struct NodeVariablesEntry {
 }
 
 impl Message for NodeVariablesEntry {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.key.is_empty() {
+            wire::string(out, 1, &self.key);
+        }
+        if !self.value.is_empty() {
+            wire::string(out, 2, &self.value);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.key = r.string(kind)?,
+                2 => message.value = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// List is a scrolling list of keyed rows, which may hold far more rows than a
+/// tree holds nodes. The mod keeps every row in order and sends here only the
+/// window of rows the player's renderer asked for with a UiWindowEvent, with
+/// the list's total, so the screen carries only the rows near the visible box
+/// and the renderer builds a panel only for those. Showing a list, or scrolling
+/// it, costs the window and not the list. The list scrolls with the mouse wheel
+/// over it.
+///
+/// The list takes the keyboard and controller as one panel and holds which
+/// row has the focus by key, so the focus stays on its row as rows arrive,
+/// leave or move, and passes to the next row, or the one before the last,
+/// when its own row leaves. The player chooses the focused row with Enter or
+/// the controller's confirm, or any row by clicking it, and the mod hears its
+/// key as the list's input. The mod's selected names the row it draws as
+/// chosen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct List {
+    /// row is the template each row draws: its nodes, at most 16, with the node
+    /// whose id is empty as the row's own panel, whose children name the others
+    /// by id. A label's text and a node's variables fill each "{field}" from the
+    /// row's fields, and an image that is "{field}" shows that field, which must
+    /// name an image from the game's content. A template node is a panel, a
+    /// label or an image.
+    pub row: Vec<Node>,
+    /// row_height is each row's height in layout pixels, 1 to 1000.
+    pub row_height: f32,
+    /// first is the place of rows[0] in the whole list, and total the number of
+    /// rows the list holds, at most 20,000.
+    pub first: u32,
+    pub total: u32,
+    /// rows holds the rows in the window the renderer asked for, in order: at
+    /// most 256, each key distinct.
+    pub rows: Vec<Row>,
+    /// focus_style is laid over the focused row's own style, and selected_style
+    /// over the selected row's.
+    pub focus_style: Option<Style>,
+    pub selected_style: Option<Style>,
+    /// selected is the key of the row the mod draws as chosen, or empty when
+    /// the list holds no such row.
+    pub selected: String,
+    /// focus is the key the renderer last said has the focus, and focus_at its
+    /// place in the whole list, unset when the list holds no such row. The
+    /// renderer reads them to keep the focus on its row as rows come and go.
+    pub focus: String,
+    pub focus_at: Option<u32>,
+}
+
+impl Message for List {
+    fn encode(&self, out: &mut Vec<u8>) {
+        for v in &self.row {
+            wire::message(out, 1, v);
+        }
+        if self.row_height != 0.0 {
+            wire::float(out, 2, self.row_height);
+        }
+        if self.first != 0 {
+            wire::uint32(out, 3, self.first);
+        }
+        if self.total != 0 {
+            wire::uint32(out, 4, self.total);
+        }
+        for v in &self.rows {
+            wire::message(out, 5, v);
+        }
+        if let Some(v) = &self.focus_style {
+            wire::message(out, 6, v);
+        }
+        if let Some(v) = &self.selected_style {
+            wire::message(out, 7, v);
+        }
+        if !self.selected.is_empty() {
+            wire::string(out, 8, &self.selected);
+        }
+        if !self.focus.is_empty() {
+            wire::string(out, 9, &self.focus);
+        }
+        if let Some(v) = self.focus_at {
+            wire::uint32(out, 10, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.row.push(Node::decode(r.bytes(kind)?)?),
+                2 => message.row_height = r.float(kind)?,
+                3 => message.first = r.uint32(kind)?,
+                4 => message.total = r.uint32(kind)?,
+                5 => message.rows.push(Row::decode(r.bytes(kind)?)?),
+                6 => message.focus_style = Some(Style::decode(r.bytes(kind)?)?),
+                7 => message.selected_style = Some(Style::decode(r.bytes(kind)?)?),
+                8 => message.selected = r.string(kind)?,
+                9 => message.focus = r.string(kind)?,
+                10 => message.focus_at = Some(r.uint32(kind)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// Row is one row of a list's window, known by its key. The mod orders the
+/// rows; the renderer draws them in the order they come.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    /// key names the row within its list: one to 64 bytes.
+    pub key: String,
+    /// fields hold the values the row's template shows, at most 16, by name.
+    pub fields: Vec<RowFieldsEntry>,
+}
+
+impl Message for Row {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.key.is_empty() {
+            wire::string(out, 1, &self.key);
+        }
+        for v in &self.fields {
+            wire::message(out, 4, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.key = r.string(kind)?,
+                4 => message.fields.push(RowFieldsEntry::decode(r.bytes(kind)?)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowFieldsEntry {
+    pub key: String,
+    pub value: String,
+}
+
+impl Message for RowFieldsEntry {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.key.is_empty() {
+            wire::string(out, 1, &self.key);
+        }
+        if !self.value.is_empty() {
+            wire::string(out, 2, &self.value);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.key = r.string(kind)?,
+                2 => message.value = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// UiWindowEvent is the run of a list's rows a player's renderer asks for:
+/// those near the list's visible box, which it draws as the player scrolls.
+/// The mod answers by drawing the list with that window's rows. A list the
+/// renderer has not asked about yet shows its first 50 rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UiWindowEvent {
+    /// player is the player whose screen this is.
+    pub player: Player,
+    /// node is the list node's id.
+    pub node: String,
+    /// first is the place of the first row, and count the number of rows, at
+    /// most 256.
+    pub first: u32,
+    pub count: u32,
+    /// focus is the key of the row that has the focus, or empty for none.
+    pub focus: String,
+}
+
+impl Message for UiWindowEvent {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.player.slot() != 0 {
+            wire::int32(out, 1, self.player.slot());
+        }
+        if !self.node.is_empty() {
+            wire::string(out, 2, &self.node);
+        }
+        if self.first != 0 {
+            wire::uint32(out, 3, self.first);
+        }
+        if self.count != 0 {
+            wire::uint32(out, 4, self.count);
+        }
+        if !self.focus.is_empty() {
+            wire::string(out, 5, &self.focus);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.player = Player::of(r.int32(kind)?),
+                2 => message.node = r.string(kind)?,
+                3 => message.first = r.uint32(kind)?,
+                4 => message.count = r.uint32(kind)?,
+                5 => message.focus = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// Binding sets parts of one panel of a layout. A property the binding leaves
+/// unset keeps the author's value, and one it stops setting returns to it. The
+/// renderer looks the panel up only within the layout's own panel, so a
+/// binding reaches no other mod's panels and none of the game's. A panel the
+/// layout lacks leaves that binding undrawn, which the renderer logs once, and
+/// the rest drawn. When the game builds the layout again, the renderer finds
+/// the panels again and applies every binding.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Binding {
+    /// panel is the panel's id in the layout: one to 64 letters, digits, '_',
+    /// '-' and '.'.
+    pub panel: String,
+    /// text is a label's words, at most 1024 bytes.
+    pub text: Option<String>,
+    /// visible shows or hides the panel.
+    pub visible: Option<bool>,
+    /// press makes the panel's press reach the mod as a press of the layout
+    /// node, as a layout's script sends one, with the panel's id as its action
+    /// and no payload. A layout that holds any binding takes presses only from
+    /// the bindings that press, so a press of a panel the mod no longer binds is
+    /// refused, and so is one its script sends.
+    pub press: bool,
+    /// token is localized text, as a label's token is: '#' then letters, digits,
+    /// '_', '-' and '.', shown in the player's language in place of text.
+    pub token: Option<String>,
+    /// variables fill the token's {s:name} places, as a label's do.
+    pub variables: Vec<BindingVariablesEntry>,
+    /// classes are added to the panel's own, for the layout's sheets to style.
+    pub classes: Vec<String>,
+    /// style is written over the panel's inline style, property by property, as
+    /// a node's style is; a property it stops setting goes back to the author's.
+    pub style: Option<Style>,
+    /// image is a path in the game's content the panel shows, as an image
+    /// node's is. The game cannot read a panel's image back, so the last image a
+    /// binding set stays until the layout loads again.
+    pub image: Option<String>,
+}
+
+impl Message for Binding {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.panel.is_empty() {
+            wire::string(out, 1, &self.panel);
+        }
+        if let Some(v) = &self.text {
+            wire::string(out, 2, v);
+        }
+        if let Some(v) = self.visible {
+            wire::bool(out, 3, v);
+        }
+        if self.press {
+            wire::bool(out, 4, self.press);
+        }
+        if let Some(v) = &self.token {
+            wire::string(out, 5, v);
+        }
+        for v in &self.variables {
+            wire::message(out, 6, v);
+        }
+        for v in &self.classes {
+            wire::string(out, 7, v);
+        }
+        if let Some(v) = &self.style {
+            wire::message(out, 8, v);
+        }
+        if let Some(v) = &self.image {
+            wire::string(out, 9, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.panel = r.string(kind)?,
+                2 => message.text = Some(r.string(kind)?),
+                3 => message.visible = Some(r.bool(kind)?),
+                4 => message.press = r.bool(kind)?,
+                5 => message.token = Some(r.string(kind)?),
+                6 => message.variables.push(BindingVariablesEntry::decode(r.bytes(kind)?)?),
+                7 => message.classes.push(r.string(kind)?),
+                8 => message.style = Some(Style::decode(r.bytes(kind)?)?),
+                9 => message.image = Some(r.string(kind)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BindingVariablesEntry {
+    pub key: String,
+    pub value: String,
+}
+
+impl Message for BindingVariablesEntry {
     fn encode(&self, out: &mut Vec<u8>) {
         if !self.key.is_empty() {
             wire::string(out, 1, &self.key);
@@ -6457,11 +7514,6 @@ pub struct Cue {
     /// seconds cuts the sound after that long, keeping only its start; zero
     /// plays it out.
     pub seconds: f32,
-    /// delay is how long the renderer waits before it plays the sound, in
-    /// seconds, so a mod times a run of sounds, such as a wheel's ticks, in one
-    /// draw. A cue whose mod leaves or clears its interface before then does
-    /// not play.
-    pub delay: f32,
 }
 
 impl Message for Cue {
@@ -6475,9 +7527,6 @@ impl Message for Cue {
         if self.seconds != 0.0 {
             wire::float(out, 3, self.seconds);
         }
-        if self.delay != 0.0 {
-            wire::float(out, 4, self.delay);
-        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -6488,7 +7537,119 @@ impl Message for Cue {
                 1 => message.number = r.uint32(kind)?,
                 2 => message.sound = r.string(kind)?,
                 3 => message.seconds = r.float(kind)?,
-                4 => message.delay = r.float(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// Timeline is a timed presentation: steps at times from its start that
+/// change named nodes' looks and play sounds, on one clock. A finished
+/// timeline keeps its last looks until the mod starts it again or cancels it
+/// by dropping it, which clears its looks and plays nothing more. A
+/// renderer that first sees a run already under way, such as one that
+/// reloads, joins it at its end: it shows the last looks and plays no sound.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Timeline {
+    /// id names the timeline among the root's.
+    pub id: String,
+    /// run counts the mod's starts of the timeline: a rise starts it again from
+    /// its start, clearing the looks the last run gave.
+    pub run: u32,
+    /// clock is the clock the steps' times run on.
+    pub clock: TimelineClock,
+    /// steps are the timeline's steps, in any order.
+    pub steps: Vec<TimelineStep>,
+}
+
+impl Message for Timeline {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.id.is_empty() {
+            wire::string(out, 1, &self.id);
+        }
+        if self.run != 0 {
+            wire::uint32(out, 2, self.run);
+        }
+        if self.clock as i32 != 0 {
+            wire::int32(out, 4, self.clock as i32);
+        }
+        for v in &self.steps {
+            wire::message(out, 5, v);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.id = r.string(kind)?,
+                2 => message.run = r.uint32(kind)?,
+                4 => message.clock = TimelineClock::from_i32(r.int32(kind)?),
+                5 => message.steps.push(TimelineStep::decode(r.bytes(kind)?)?),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// TimelineStep is one moment of a timeline.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TimelineStep {
+    /// at is the step's time from the timeline's start, in seconds, 0 to 60.
+    pub at: f32,
+    /// measure names the nodes whose look the step sets by their measure, each
+    /// node of that name taking it, or nothing for a step that only plays a
+    /// sound.
+    pub measure: String,
+    /// classes and style are the nodes' look from this step on: classes added
+    /// to their own and a style laid over their own, replacing the look an
+    /// earlier step gave them. A style change eases by the node's transition. As with
+    /// hover, the style sets only the properties that a node's own style sets
+    /// or that have a resting value to return to when the look ends.
+    pub classes: Vec<String>,
+    pub style: Option<Style>,
+    /// sound is a game sound event to play at the step, named as Node's sound
+    /// is, cut after seconds unless seconds is zero.
+    pub sound: String,
+    pub seconds: f32,
+}
+
+impl Message for TimelineStep {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.at != 0.0 {
+            wire::float(out, 1, self.at);
+        }
+        if !self.measure.is_empty() {
+            wire::string(out, 2, &self.measure);
+        }
+        for v in &self.classes {
+            wire::string(out, 3, v);
+        }
+        if let Some(v) = &self.style {
+            wire::message(out, 4, v);
+        }
+        if !self.sound.is_empty() {
+            wire::string(out, 5, &self.sound);
+        }
+        if self.seconds != 0.0 {
+            wire::float(out, 6, self.seconds);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.at = r.float(kind)?,
+                2 => message.measure = r.string(kind)?,
+                3 => message.classes.push(r.string(kind)?),
+                4 => message.style = Some(Style::decode(r.bytes(kind)?)?),
+                5 => message.sound = r.string(kind)?,
+                6 => message.seconds = r.float(kind)?,
                 _ => r.skip(kind)?,
             }
         }
@@ -6765,6 +7926,134 @@ impl Message for Dropdown {
             match number {
                 1 => message.options.push(r.string(kind)?),
                 2 => message.selected = r.uint32(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// Range is a track with several handles the player drags along it, such as
+/// a minimum, a favored value and a maximum. The handles share the track's
+/// bounds and step and keep their order: a handle stops at its neighbors.
+/// While the player holds a handle the renderer moves it, and a redraw leaves
+/// it alone; the mod hears the handles move as they go and where every handle
+/// ended up when the player lets go, and a cancelled hold puts the handles
+/// back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Range {
+    /// handles are the track's handles in order along it, one to eight, each
+    /// at least the one before.
+    pub handles: Vec<RangeHandle>,
+    /// min and max bound every handle; a max no greater than min means 0 to 1.
+    pub min: f32,
+    pub max: f32,
+    /// step is the distance between the values a handle stops at; zero lets it
+    /// stop anywhere.
+    pub step: f32,
+}
+
+impl Message for Range {
+    fn encode(&self, out: &mut Vec<u8>) {
+        for v in &self.handles {
+            wire::message(out, 1, v);
+        }
+        if self.min != 0.0 {
+            wire::float(out, 2, self.min);
+        }
+        if self.max != 0.0 {
+            wire::float(out, 3, self.max);
+        }
+        if self.step != 0.0 {
+            wire::float(out, 4, self.step);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.handles.push(RangeHandle::decode(r.bytes(kind)?)?),
+                2 => message.min = r.float(kind)?,
+                3 => message.max = r.float(kind)?,
+                4 => message.step = r.float(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// RangeHandle is one handle of a range.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RangeHandle {
+    /// name names the handle in the events the mod hears: one to 64 letters,
+    /// digits, '_', '-' and '.', unique within the range.
+    pub name: String,
+    /// value is the number the handle holds.
+    pub value: f32,
+}
+
+impl Message for RangeHandle {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.name.is_empty() {
+            wire::string(out, 1, &self.name);
+        }
+        if self.value != 0.0 {
+            wire::float(out, 2, self.value);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.name = r.string(kind)?,
+                2 => message.value = r.float(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// RangeEvent reports the player's hold on one handle of a range.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RangeEvent {
+    /// phase is PRESSED as the player takes the handle, MOVED as it goes,
+    /// RELEASED as they let go, and CANCELLED when a stock overlay or the
+    /// menu's closing ended the hold, which puts the handles back where they
+    /// were, so a mod showing the moves shows its own values again.
+    pub phase: ActionPhase,
+    /// handle is the name of the handle the player holds.
+    pub handle: String,
+    /// values are every handle's value in order, on a move or a release: the
+    /// host clamps each to the range and its step, and refuses values out of
+    /// order.
+    pub values: Vec<f32>,
+}
+
+impl Message for RangeEvent {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.phase as i32 != 0 {
+            wire::int32(out, 1, self.phase as i32);
+        }
+        if !self.handle.is_empty() {
+            wire::string(out, 2, &self.handle);
+        }
+        wire::packed(out, 3, &self.values, |out, v| wire::raw::float(out, *v));
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.phase = ActionPhase::from_i32(r.int32(kind)?),
+                2 => message.handle = r.string(kind)?,
+                3 => r.repeated(kind, wire::FIXED32, &mut message.values, |r, kind| Ok(r.float(kind)?))?,
                 _ => r.skip(kind)?,
             }
         }
@@ -7730,6 +9019,10 @@ pub enum UiInputEventValue {
     Choice(u32),
     /// Wheel is a wheel step over a slider that opted in to wheel events.
     Wheel(Wheel),
+    /// Range is the player's hold on a handle of a range.
+    Range(RangeEvent),
+    /// Row is the key of the row the player chose in a list.
+    Row(String),
 }
 
 impl Message for UiInputEvent {
@@ -7746,6 +9039,8 @@ impl Message for UiInputEvent {
             Some(UiInputEventValue::On(v)) => wire::bool(out, 5, *v),
             Some(UiInputEventValue::Choice(v)) => wire::uint32(out, 6, *v),
             Some(UiInputEventValue::Wheel(v)) => wire::message(out, 7, v),
+            Some(UiInputEventValue::Range(v)) => wire::message(out, 8, v),
+            Some(UiInputEventValue::Row(v)) => wire::string(out, 9, v),
             None => {}
         }
     }
@@ -7762,6 +9057,8 @@ impl Message for UiInputEvent {
                 5 => message.value = Some(UiInputEventValue::On(r.bool(kind)?)),
                 6 => message.value = Some(UiInputEventValue::Choice(r.uint32(kind)?)),
                 7 => message.value = Some(UiInputEventValue::Wheel(Wheel::decode(r.bytes(kind)?)?)),
+                8 => message.value = Some(UiInputEventValue::Range(RangeEvent::decode(r.bytes(kind)?)?)),
+                9 => message.value = Some(UiInputEventValue::Row(r.string(kind)?)),
                 _ => r.skip(kind)?,
             }
         }
@@ -8277,6 +9574,11 @@ pub struct FrameEvent {
     /// controllers holds each watched player's controllers in every frame, with
     /// the presses and releases since the mod's previous frame.
     pub controllers: Vec<PlayerControllers>,
+    /// budget_microseconds is the time this frame may take, counted from when the
+    /// mod receives it, or zero when the host gives the mod no budget. A mod's
+    /// library resumes its tasks until the budget runs out and leaves the rest
+    /// for the next frame.
+    pub budget_microseconds: u32,
 }
 
 impl Message for FrameEvent {
@@ -8294,6 +9596,9 @@ impl Message for FrameEvent {
         for v in &self.controllers {
             wire::message(out, 5, v);
         }
+        if self.budget_microseconds != 0 {
+            wire::uint32(out, 6, self.budget_microseconds);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -8306,6 +9611,7 @@ impl Message for FrameEvent {
                 3 => message.movement.push(MovementSample::decode(r.bytes(kind)?)?),
                 4 => r.repeated(kind, wire::VARINT, &mut message.interactions, |r, kind| Ok(InteractionKind::from_i32(r.int32(kind)?)))?,
                 5 => message.controllers.push(PlayerControllers::decode(r.bytes(kind)?)?),
+                6 => message.budget_microseconds = r.uint32(kind)?,
                 _ => r.skip(kind)?,
             }
         }
@@ -9487,6 +10793,78 @@ impl Player {
         })
     }
 
+    /// open_entity_camera shows the player the world from a camera entity at a
+    /// pose, with full pitch and roll, while their living hero stays where it
+    /// stands. The player receives what is visible from the camera, not from
+    /// the hero. Over an open entity camera it moves that camera; from Watch or
+    /// FreeCamera it returns the player to their hero first. It returns the
+    /// camera entity, which only that player receives. The client blends into
+    /// the camera's angles for about six seconds after it opens, wrapping each
+    /// angle, so a camera that rolls or pitches past 180 degrees in that time
+    /// swings the wrong way. Unwatch closes it, as does removing the entity;
+    /// stopping the mod closes every one.
+    pub fn open_entity_camera(self, position: &Vector, facing: &Angles, fov: Option<f32>, z_near: Option<f32>, z_far: Option<f32>, blend: Option<bool>, keep_controls: Option<bool>) -> Option<u32> {
+        host::call(
+            "OpenEntityCamera",
+            |out| {
+                if self.slot() != 0 {
+                    wire::int32(out, 1, self.slot());
+                }
+                if *position != Vector::default() {
+                    wire::message(out, 2, position);
+                }
+                if *facing != Angles::default() {
+                    wire::message(out, 3, facing);
+                }
+                if let Some(v) = fov {
+                    wire::float(out, 4, v);
+                }
+                if let Some(v) = z_near {
+                    wire::float(out, 5, v);
+                }
+                if let Some(v) = z_far {
+                    wire::float(out, 6, v);
+                }
+                if let Some(v) = blend {
+                    wire::bool(out, 7, v);
+                }
+                if let Some(v) = keep_controls {
+                    wire::bool(out, 8, v);
+                }
+            },
+            |r| {
+                let mut result: u32 = Default::default();
+                while let Some((number, kind)) = r.field()? {
+                    match number {
+                        1 => result = r.uint32(kind)?,
+                        _ => r.skip(kind)?,
+                    }
+                }
+                Ok(result)
+            },
+        )
+    }
+
+    /// move_entity_camera changes the place, facing or field of view of the
+    /// player's open entity camera, and the player receives what is visible
+    /// from its new place. It fails when none is open.
+    pub fn move_entity_camera(self, position: Option<&Vector>, facing: Option<&Angles>, fov: Option<f32>) -> bool {
+        host::send("MoveEntityCamera", |out| {
+            if self.slot() != 0 {
+                wire::int32(out, 1, self.slot());
+            }
+            if let Some(v) = position {
+                wire::message(out, 2, v);
+            }
+            if let Some(v) = facing {
+                wire::message(out, 3, v);
+            }
+            if let Some(v) = fov {
+                wire::float(out, 4, v);
+            }
+        })
+    }
+
     /// move_camera adds one operation to the player's camera, as the game's
     /// abilities pull it back, widen its view or swing it to a point. Operations
     /// run alongside the game's own until they end or ClearCamera removes them.
@@ -10057,6 +11435,40 @@ impl Player {
         })
     }
 
+    /// start_convar_query asks the player's client for the value of one of its
+    /// console variables and returns at once with a number; the answer arrives
+    /// in a later frame as a ConvarAnswered event carrying that number. Every
+    /// query ends once: with the value, the client's refusal, a timeout or the
+    /// player's disconnect. Only a fully connected human can be asked. The host
+    /// waits at most 30 seconds, or the query's shorter timeout, and drops the
+    /// mod's waiting queries when the mod stops or reloads.
+    pub fn start_convar_query(self, name: impl AsRef<str>, timeout_milliseconds: u32) -> Option<u64> {
+        host::call(
+            "StartConvarQuery",
+            |out| {
+                if self.slot() != 0 {
+                    wire::int32(out, 1, self.slot());
+                }
+                if !name.as_ref().is_empty() {
+                    wire::string(out, 2, name.as_ref());
+                }
+                if timeout_milliseconds != 0 {
+                    wire::uint32(out, 3, timeout_milliseconds);
+                }
+            },
+            |r| {
+                let mut result: u64 = Default::default();
+                while let Some((number, kind)) = r.field()? {
+                    match number {
+                        1 => result = r.uint64(kind)?,
+                        _ => r.skip(kind)?,
+                    }
+                }
+                Ok(result)
+            },
+        )
+    }
+
     /// kill kills a player's hero, crediting no one.
     pub fn kill(self) -> bool {
         host::send("Kill", |out| {
@@ -10114,17 +11526,64 @@ impl Player {
         })
     }
 
+    /// step_movement hands the player's hero to the step module the manifest's
+    /// MODEL_STEP movement names, from its next command on, starting from a
+    /// state block, or with no state returns it to the game's own movement. A
+    /// hero the module already moves restarts from the new block. When the
+    /// module traps, runs past its fuel or returns a motion the host refuses,
+    /// the game's own movement takes the hero back, and StepState says why.
+    pub fn step_movement(self, state: Option<&[u8]>) -> bool {
+        host::send("StepMovement", |out| {
+            if self.slot() != 0 {
+                wire::int32(out, 1, self.slot());
+            }
+            if let Some(v) = state {
+                wire::bytes(out, 2, v);
+            }
+        })
+    }
+
+    /// step_state returns where the hero's step movement stands: the last
+    /// command the module stepped and the state block after it, or why the
+    /// module failed. It returns nothing while the game's own movement moves
+    /// the hero.
+    pub fn step_state(self) -> Option<StepState> {
+        host::read(
+            "StepState",
+            |out| {
+                if self.slot() != 0 {
+                    wire::int32(out, 1, self.slot());
+                }
+            },
+            |r| {
+                let mut result: Option<StepState> = None;
+                while let Some((number, kind)) = r.field()? {
+                    match number {
+                        1 => result = StepState::decode(r.bytes(kind)?)?,
+                        _ => r.skip(kind)?,
+                    }
+                }
+                Ok(result)
+            },
+        ).flatten()
+    }
+
     /// watch_controllers adds a player's controllers to the controller lists of
     /// each Frame event, or removes them. The player's client reads the devices
     /// only while some mod watches them, and until it answers the player is
-    /// listed with no stream.
-    pub fn watch_controllers(self, watch: bool) -> bool {
+    /// listed with no stream. A watch may carry a command binding, which the
+    /// client applies to the player's device for its host application to carry
+    /// in the player's commands.
+    pub fn watch_controllers(self, watch: bool, binding: Option<&CommandBinding>) -> bool {
         host::send("WatchControllers", |out| {
             if self.slot() != 0 {
                 wire::int32(out, 1, self.slot());
             }
             if watch {
                 wire::bool(out, 2, watch);
+            }
+            if let Some(v) = binding {
+                wire::message(out, 3, v);
             }
         })
     }
@@ -10614,6 +12073,17 @@ pub fn silence_voice(concepts: &[&str]) -> bool {
     host::send("SilenceVoice", |out| {
         for v in concepts {
             wire::string(out, 1, v);
+        }
+    })
+}
+
+/// hide_cues replaces the mod's cue rules: each keeps the particle or sound
+/// it names from its viewers until called again, while the event that
+/// caused the cue still resolves. Stopping the mod shows every cue again.
+pub fn hide_cues(rules: &[CueRule]) -> bool {
+    host::send("HideCues", |out| {
+        for v in rules {
+            wire::message(out, 1, v);
         }
     })
 }
@@ -12312,6 +13782,7 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "ParryEvent" => ParryEvent::decode(data).map(|m| m.encode(&mut out)),
         "SoundOptions" => SoundOptions::decode(data).map(|m| m.encode(&mut out)),
         "ScreenTiming" => ScreenTiming::decode(data).map(|m| m.encode(&mut out)),
+        "CueRule" => CueRule::decode(data).map(|m| m.encode(&mut out)),
         "FieldValue" => FieldValue::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
         "FieldWrite" => FieldWrite::decode(data).map(|m| m.encode(&mut out)),
         "EntityClassName" => EntityClassName::decode(data).map(|m| m.encode(&mut out)),
@@ -12324,6 +13795,11 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "ControllerInfo" => ControllerInfo::decode(data).map(|m| m.encode(&mut out)),
         "Gamepad" => Gamepad::decode(data).map(|m| m.encode(&mut out)),
         "ControllerState" => ControllerState::decode(data).map(|m| m.encode(&mut out)),
+        "AxisBinding" => AxisBinding::decode(data).map(|m| m.encode(&mut out)),
+        "AxisThreshold" => AxisThreshold::decode(data).map(|m| m.encode(&mut out)),
+        "HatPosition" => HatPosition::decode(data).map(|m| m.encode(&mut out)),
+        "ButtonBinding" => ButtonBinding::decode(data).map(|m| m.encode(&mut out)),
+        "CommandBinding" => CommandBinding::decode(data).map(|m| m.encode(&mut out)),
         "Controller" => Controller::decode(data).map(|m| m.encode(&mut out)),
         "PlayerControllers" => PlayerControllers::decode(data).map(|m| m.encode(&mut out)),
         "MovementSample" => MovementSample::decode(data).map(|m| m.encode(&mut out)),
@@ -12332,6 +13808,9 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "LandedEvent" => LandedEvent::decode(data).map(|m| m.encode(&mut out)),
         "Steering" => Steering::decode(data).map(|m| m.encode(&mut out)),
         "DriveCommand" => DriveCommand::decode(data).map(|m| m.encode(&mut out)),
+        "StepState" => StepState::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
+        "StepRunning" => StepRunning::decode(data).map(|m| m.encode(&mut out)),
+        "StepFailed" => StepFailed::decode(data).map(|m| m.encode(&mut out)),
         "NpcsRestoredEvent" => NpcsRestoredEvent::decode(data).map(|m| m.encode(&mut out)),
         "NpcOptions" => NpcOptions::decode(data).map(|m| m.encode(&mut out)),
         "NpcState" => NpcState::decode(data).map(|m| m.encode(&mut out)),
@@ -12343,6 +13822,7 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "ParticlePoint" => ParticlePoint::decode(data).map(|m| m.encode(&mut out)),
         "FogOptions" => FogOptions::decode(data).map(|m| m.encode(&mut out)),
         "RestoredEvent" => RestoredEvent::decode(data).map(|m| m.encode(&mut out)),
+        "ConvarAnsweredEvent" => ConvarAnsweredEvent::decode(data).map(|m| m.encode(&mut out)),
         "PlayersChangedEvent" => PlayersChangedEvent::decode(data).map(|m| m.encode(&mut out)),
         "PlayerJoinedEvent" => PlayerJoinedEvent::decode(data).map(|m| m.encode(&mut out)),
         "PlayerAwayEvent" => PlayerAwayEvent::decode(data).map(|m| m.encode(&mut out)),
@@ -12352,7 +13832,7 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "Connection" => Connection::decode(data).map(|m| m.encode(&mut out)),
         "PlayerPawn" => PlayerPawn::decode(data).map(|m| m.encode(&mut out)),
         "Pawn" => Pawn::decode(data).map(|m| m.encode(&mut out)),
-        "Score" => Score::decode(data).map(|m| m.encode(&mut out)),
+        "PlayerScore" => PlayerScore::decode(data).map(|m| m.encode(&mut out)),
         "CameraValue" => CameraValue::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
         "CameraMotion" => CameraMotion::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
         "CameraHold" => CameraHold::decode(data).map(|m| m.encode(&mut out)),
@@ -12367,10 +13847,18 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "SettingChangedEvent" => SettingChangedEvent::decode(data).map(|m| m.encode(&mut out)),
         "Node" => Node::decode(data).map(|m| m.encode(&mut out)),
         "Node_VariablesEntry" => NodeVariablesEntry::decode(data).map(|m| m.encode(&mut out)),
+        "List" => List::decode(data).map(|m| m.encode(&mut out)),
+        "Row" => Row::decode(data).map(|m| m.encode(&mut out)),
+        "Row_FieldsEntry" => RowFieldsEntry::decode(data).map(|m| m.encode(&mut out)),
+        "UiWindowEvent" => UiWindowEvent::decode(data).map(|m| m.encode(&mut out)),
+        "Binding" => Binding::decode(data).map(|m| m.encode(&mut out)),
+        "Binding_VariablesEntry" => BindingVariablesEntry::decode(data).map(|m| m.encode(&mut out)),
         "Clock" => Clock::decode(data).map(|m| m.encode(&mut out)),
         "AbilityRow" => AbilityRow::decode(data).map(|m| m.encode(&mut out)),
         "ShownAbility" => ShownAbility::decode(data).map(|m| m.encode(&mut out)),
         "Cue" => Cue::decode(data).map(|m| m.encode(&mut out)),
+        "Timeline" => Timeline::decode(data).map(|m| m.encode(&mut out)),
+        "TimelineStep" => TimelineStep::decode(data).map(|m| m.encode(&mut out)),
         "Menu" => Menu::decode(data).map(|m| m.encode(&mut out)),
         "DocumentInput" => DocumentInput::decode(data).map(|m| m.encode(&mut out)),
         "TextEntry" => TextEntry::decode(data).map(|m| m.encode(&mut out)),
@@ -12378,6 +13866,9 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "Wheel" => Wheel::decode(data).map(|m| m.encode(&mut out)),
         "Toggle" => Toggle::decode(data).map(|m| m.encode(&mut out)),
         "Dropdown" => Dropdown::decode(data).map(|m| m.encode(&mut out)),
+        "Range" => Range::decode(data).map(|m| m.encode(&mut out)),
+        "RangeHandle" => RangeHandle::decode(data).map(|m| m.encode(&mut out)),
+        "RangeEvent" => RangeEvent::decode(data).map(|m| m.encode(&mut out)),
         "Cycle" => Cycle::decode(data).map(|m| m.encode(&mut out)),
         "Style" => Style::decode(data).map(|m| m.encode(&mut out)),
         "Clip" => Clip::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),

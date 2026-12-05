@@ -890,6 +890,12 @@ impl CNPC_FamiliarHelper {
 
 class!(CNPC_MidBoss: CAI_CitadelNPC);
 
+impl CNPC_MidBoss {
+    pub fn m_bHasPlayedLowHealthSound(self) -> Field<bool> {
+        self.field("m_bHasPlayedLowHealthSound")
+    }
+}
+
 class!(CNPC_NecroSkele: CAI_CitadelNPC);
 
 impl CNPC_NecroSkele {

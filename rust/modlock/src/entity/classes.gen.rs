@@ -7555,10 +7555,6 @@ impl CCitadelGameRules {
         self.field("m_nKothTrailingBonusGold")
     }
 
-    pub fn m_nKothTrailingBonusResist(self) -> Field<i32> {
-        self.field("m_nKothTrailingBonusResist")
-    }
-
     pub fn m_vKothCashInCurrentLocation(self) -> Field<Vector> {
         self.field("m_vKothCashInCurrentLocation")
     }
@@ -7765,10 +7761,6 @@ impl CCitadelGameRules {
 
     pub fn m_unMatchID(self) -> Field<u64> {
         self.field("m_unMatchID")
-    }
-
-    pub fn m_sGameplayExperiment(self) -> Field<String> {
-        self.field("m_sGameplayExperiment")
     }
 
     pub fn m_ExperimentTokenHashCode(self) -> Field<u32> {
