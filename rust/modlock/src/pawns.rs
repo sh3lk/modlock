@@ -4,9 +4,9 @@
 //! between two reads in one event unless the mod itself changed it. This
 //! module answers those reads from what the event already read:
 //!
-//! - The host's revision moves with each event and with each call the schema
-//!   does not mark NO_SIDE_EFFECTS. A pawn read at the current revision is
-//!   answered again without a call.
+//! - The host's pawn revision moves with each event and with each mutating
+//!   call that may change a player's pawn. A pawn read at the current pawn
+//!   revision is answered again without a call.
 //! - The first slot read at a revision takes its own Pawn call. A second slot
 //!   read at the same revision reads every slot with one Pawns call, which
 //!   answers the rest of the revision's reads.
@@ -18,7 +18,7 @@
 //! Pawn as read-only. Outside an event, and while `set_pawn_cache(false)`
 //! holds, every read is a Pawn call and a decode.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::generated::Pawn;
@@ -68,6 +68,22 @@ impl Default for Cache {
 
 thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+
+    /// FRAME_BATCH_READS counts how many Pawns batches were fetched in the
+    /// current frame.
+    static FRAME_BATCH_READS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// reset_pawn_batch_reads resets the per-frame Pawns batch counter at frame
+/// start.
+pub(crate) fn reset_pawn_batch_reads() {
+    FRAME_BATCH_READS.with(|reads| reads.set(0));
+}
+
+/// pawn_cache_rebuilds returns extra Pawns batch fetches in the current frame
+/// beyond the first.
+pub(crate) fn pawn_cache_rebuilds() -> u32 {
+    FRAME_BATCH_READS.with(|reads| reads.get().saturating_sub(1))
 }
 
 /// set_pawn_cache turns the per-event pawn read on, as it starts, or off,
@@ -85,7 +101,7 @@ pub fn set_pawn_cache(on: bool) {
 /// pawn_of answers `Player::pawn` for slot.
 pub(crate) fn pawn_of(slot: i32) -> Option<Pawn> {
     // Outside an event, or with the cache off, every read reaches the host.
-    let now = host::revision();
+    let now = host::pawn_revision();
     let Some(now) = now.filter(|_| CACHE.with(|cache| cache.borrow().on)) else {
         return read_one(slot).and_then(|bytes| Pawn::decode(&bytes).ok());
     };
@@ -219,6 +235,7 @@ fn read_batch(now: u64) {
             Some(entries) => {
                 cache.batch = entries;
                 cache.batch_revision = Some(now);
+                FRAME_BATCH_READS.with(|reads| reads.set(reads.get() + 1));
             }
             None => cache.batch_failed = Some(host::delivered()),
         }

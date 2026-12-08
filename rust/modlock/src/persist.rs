@@ -177,6 +177,17 @@ fn start(player: Player, kind: &str) -> u64 {
     })
 }
 
+/// waiting_on reports whether request is still the latest request started for
+/// player's record of kind.
+fn waiting_on(player: Player, kind: &str, request: u64) -> bool {
+    HELD.with(|held| {
+        held.borrow()
+            .entries
+            .get(&(player, kind.to_owned()))
+            .is_some_and(|entry| entry.started == request)
+    })
+}
+
 /// settle keeps an answer to the request numbered request, unless the answer
 /// to a later one already arrived.
 fn settle(player: Player, kind: &str, request: u64, read: PersistRead) {
@@ -295,7 +306,28 @@ pub fn get_many(players: &[Player], kind: &str) {
     });
     let kind = kind.to_owned();
     call("GetMany", &payload, move |_, reply| {
-        let records = match reply.and_then(|reply| records_of(&reply)) {
+        let bytes = match reply {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                // One bad or empty slot in a batch fails the whole GetMany RPC,
+                // so fall back to individual Get calls instead of poisoning the
+                // rest.
+                if pending.len() > 1 {
+                    for (player, request, _) in pending {
+                        if waiting_on(player, &kind, request) {
+                            load(player, &kind);
+                        }
+                    }
+                    return;
+                }
+                let read = unavailable(&kind, &error);
+                for (player, request, _) in pending {
+                    settle(player, &kind, request, read.clone());
+                }
+                return;
+            }
+        };
+        let records = match records_of(&bytes) {
             Ok(records) => records,
             Err(error) => {
                 let read = unavailable(&kind, &error);

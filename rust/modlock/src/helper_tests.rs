@@ -1832,6 +1832,95 @@ fn a_record_loads_and_updates() {
     ));
 }
 
+/// A failing get_many falls back to individual Get calls so one bad slot does
+/// not poison the batch.
+#[test]
+fn failing_get_many_falls_back_to_individual_reads() {
+    use crate::persist::{self, PersistRead};
+    use crate::wire;
+    use crate::{Connection, Player, PlayersChangedEvent, ServiceFailure, ServiceRepliedEvent};
+
+    let started = service_host();
+    let events = events!(Idle::default);
+    let report = PlayersChangedEvent {
+        players: vec![
+            Connection {
+                player: Player::of(11),
+                generation: 1,
+                ready: true,
+                ..Connection::default()
+            },
+            Connection {
+                player: Player::of(12),
+                generation: 1,
+                ready: true,
+                ..Connection::default()
+            },
+        ],
+    };
+    crate::tests::send(Idle::default, &events, "PlayersChanged", &report);
+    let good = Player::of(11);
+    let bad = Player::of(12);
+
+    // Two seated players are read together in one GetMany batch.
+    persist::get_many(&[good, bad], "stats");
+    assert_eq!(started.borrow().len(), 1);
+    assert_eq!(started.borrow()[0].0, "GetMany");
+
+    // When GetMany fails because one slot is empty, each player falls back to
+    // Get.
+    let fail = ServiceRepliedEvent {
+        call: 1,
+        failure: ServiceFailure::Unavailable,
+        error: "player slot 12 is empty".to_owned(),
+        ..ServiceRepliedEvent::default()
+    };
+    crate::tests::send(Idle::default, &events, "ServiceReplied", &fail);
+    let methods: Vec<String> = started.borrow()[1..]
+        .iter()
+        .map(|(method, _)| method.clone())
+        .collect();
+    assert_eq!(methods, ["Get", "Get"]);
+
+    // The healthy slot loads while only the empty slot becomes unavailable.
+    let mut record = Vec::new();
+    wire::nested(&mut record, 1, |out| {
+        wire::string(out, 1, "roundsWon");
+        wire::nested(out, 2, |out| wire::double(out, 1, 7.0));
+    });
+    let mut payload = Vec::new();
+    wire::bytes(&mut payload, 1, &record);
+    crate::tests::send(
+        Idle::default,
+        &events,
+        "ServiceReplied",
+        &ServiceRepliedEvent {
+            call: 2,
+            payload,
+            ..ServiceRepliedEvent::default()
+        },
+    );
+    crate::tests::send(
+        Idle::default,
+        &events,
+        "ServiceReplied",
+        &ServiceRepliedEvent {
+            call: 3,
+            failure: ServiceFailure::Unavailable,
+            error: "player slot 12 is empty".to_owned(),
+            ..ServiceRepliedEvent::default()
+        },
+    );
+    let PersistRead::Loaded(stats) = persist::get(good, "stats") else {
+        panic!("the healthy slot loaded");
+    };
+    assert_eq!(stats.number("roundsWon"), 7.0);
+    assert_eq!(
+        persist::get(bad, "stats"),
+        PersistRead::Unavailable("player slot 12 is empty".to_owned())
+    );
+}
+
 /// A score is reported for an enrolled player, and a refused one can be
 /// sent again.
 #[test]
