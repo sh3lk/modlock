@@ -123,10 +123,9 @@ pub enum ControllerStream {
     /// Unknown is never sent.
     #[default]
     Unknown = 0,
-    /// None means no client streams the player's controllers
-    /// yet: none is linked, the link dropped, or the client has not answered
-    /// the watch. A mod sees no controllers, and the player needs the client
-    /// running.
+    /// None means no client is streaming the player's
+    /// controllers (not linked, disconnected, or awaiting response to the watch).
+    /// No controllers are visible until the player's client connects.
     None = 1,
     /// Live means frames arrive and the game has focus.
     Live = 2,
@@ -138,9 +137,9 @@ pub enum ControllerStream {
     /// within its deadline. The controllers keep their last state, so a short
     /// gap does not cut a held throttle; the mod decides what a long one means.
     Stale = 4,
-    /// Opening means the client answered and is starting its
-    /// reader. Starting can wait on a system prompt that controls access to
-    /// input devices, so an opening that lasts is the player's cue to allow it.
+    /// Opening means the client is initializing its input
+    /// reader. If it stays in this state, the player may need to approve an OS
+    /// input-access prompt.
     Opening = 5,
     /// Unavailable means the client answered but cannot read
     /// controllers on this PC, for the reason PlayerControllers gives, such as
@@ -777,7 +776,7 @@ impl DisconnectReason {
     }
 }
 
-/// ModRole is what a player is to the running mods.
+/// ModRole identifies a player's role for running mods.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum ModRole {
@@ -788,6 +787,8 @@ pub enum ModRole {
     Developer = 1,
     /// Tester tries the mod's unfinished features.
     Tester = 2,
+    /// Leader leads the lobby that owns the room (absent in Quick Play).
+    Leader = 3,
 }
 
 impl ModRole {
@@ -798,6 +799,7 @@ impl ModRole {
             0 => Self::Unspecified,
             1 => Self::Developer,
             2 => Self::Tester,
+            3 => Self::Leader,
             _ => Self::Unspecified,
         }
     }
@@ -1844,20 +1846,17 @@ pub struct AbilityOptions {
     pub cooldown_end: Option<f32>,
     /// recharge_end replaces the game time its next charge returns.
     pub recharge_end: Option<f32>,
-    /// max_charges replaces the most charges the ability can hold, from 1 to 100;
-    /// 0 returns it to the game's own. The server applies it, so the hero's
-    /// screen can still show the game's maximum. charges above the new maximum
-    /// are not removed; set them with charges.
+    /// max_charges sets the maximum charges the ability can hold (1 to 100; 0
+    /// restores the default). Applied server-side only, so the client HUD may
+    /// still show the default maximum. Existing charges above the new maximum
+    /// are kept unless updated with charges.
     pub max_charges: Option<i32>,
-    /// cooldown makes every cooldown the ability starts from now on last this
-    /// many seconds, in place of the game's own length. An ability that holds
-    /// charges waits this long between casts. 0 leaves the ability always
-    /// ready, and a negative value returns it to the game's own. The game asks
-    /// for the length as it starts each cooldown and applies the hero's cooldown
-    /// reduction to it, so it holds for every later cast and the hero's screen
-    /// shows it; a cooldown already running keeps its end, which cooldown_end
-    /// moves. It holds for this ability of this hero until the mod stops, so
-    /// set it again after a hero change or a replaced ability.
+    /// cooldown overrides the ability's cooldown duration in seconds for future
+    /// casts (or time between casts for charged abilities). Set 0 for no
+    /// cooldown, or a negative value to restore the default. cooldown reduction
+    /// still applies and the HUD reflects the new duration; any active cooldown
+    /// keeps its end time (adjust with cooldown_end). Persists on this hero's
+    /// ability until the mod stops, the hero changes, or the ability is replaced.
     pub cooldown: Option<f32>,
 }
 
@@ -1908,9 +1907,9 @@ impl Message for AbilityOptions {
 /// Modifier is one modifier an entity holds, as the game keeps it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modifier {
-    /// name is the modifier's name, such as modifier_citadel_knockdown, as
-    /// GiveModifier and ReadModifierField name it. It is empty when the game
-    /// keeps no readable name.
+    /// name is the modifier's name (e.g. modifier_citadel_knockdown), matching
+    /// GiveModifier and ReadModifierField, or empty if the game has no readable
+    /// name for it.
     pub name: String,
     /// class_name is the modifier's server class, such as
     /// CCitadel_Modifier_Knockdown, which ReadModifierField takes. Several
@@ -1923,11 +1922,12 @@ pub struct Modifier {
     pub ability: u32,
     /// age is how many seconds ago the game created it.
     pub age: f32,
-    /// remaining is how many seconds it has left since it was last applied. It
-    /// is absent for a modifier that lasts until something removes it.
+    /// remaining is the seconds left until expiry, or absent for permanent
+    /// modifiers.
     pub remaining: Option<f32>,
-    /// stacks and max_stacks count its stacks, for a modifier that stacks.
+    /// stacks is the current stack count for stacking modifiers.
     pub stacks: i32,
+    /// max_stacks is the maximum stack count for stacking modifiers.
     pub max_stacks: i32,
     /// team is the team number it belongs to.
     pub team: u32,
@@ -2064,9 +2064,8 @@ impl Message for BuildItem {
     }
 }
 
-/// AbilityCastEvent reports one ability the game executed: the moment the
-/// cast takes effect, after any cast time, for a hero's abilities and the
-/// items a player activates.
+/// AbilityCastEvent is emitted when a hero's ability or activated item takes
+/// effect (after any cast time).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AbilityCastEvent {
     /// caster is the entity that cast it, a hero for a player's cast.
@@ -2495,7 +2494,9 @@ pub struct ImpactEvent {
     pub player: Option<Player>,
     /// start and end are the projectile's movement this frame, which ended in
     /// the strike.
+    /// start is the trace origin position.
     pub start: Vector,
+    /// end is the trace end position.
     pub end: Vector,
     /// position is where it struck.
     pub position: Vector,
@@ -2559,9 +2560,9 @@ impl Message for ImpactEvent {
 pub struct ProjectileOptions {
     /// names lists designer names, such as rocket_launcher_rocket_projectile.
     pub names: Vec<String>,
-    /// keep_momentum gives each live hero back the motion it had before a
-    /// watched projectile's explosion, so the mod's Impact handler sets the
-    /// push.
+    /// keep_momentum restores each live hero's pre-explosion velocity after a
+    /// watched projectile explodes, letting the mod's Impact handler apply its
+    /// own knockback.
     pub keep_momentum: Option<bool>,
 }
 
@@ -2795,9 +2796,8 @@ impl Message for TraceHit {
     }
 }
 
-/// ModifierFiredEvent reports one of the game's modifier events the mod
-/// watches, with the entities the game fired it with. Which of them an event
-/// fills depends on the event.
+/// ModifierFiredEvent reports a watched modifier event and its associated
+/// entities; populated fields depend on the event.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModifierFiredEvent {
     /// name is the event as the mod named it in StartResult.modifier_events.
@@ -2855,10 +2855,10 @@ impl Message for ModifierFiredEvent {
     }
 }
 
-/// HealEvent reports health an ability, item or lifesteal restored at once to
-/// a hero or unit. Regeneration reports none, including what abilities such as
-/// Siphon Life restore as regeneration, and neither do Modlock's own heal and
-/// a heal at full health.
+/// HealEvent reports instant health restored to a hero or unit by an
+/// ability, item, or lifesteal. It does not fire for health regeneration
+/// (including regeneration-based abilities like Siphon Life), Modlock's Heal
+/// call, or heals at full health.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HealEvent {
     /// target is the entity healed.
@@ -3159,10 +3159,10 @@ impl Message for ScreenTiming {
     }
 }
 
-/// CueRule keeps one particle or sound the server starts from chosen players.
-/// The event that caused the cue still resolves; only who sees or hears it
-/// changes. A cue a player's own client predicts, such as their own parry,
-/// never comes from the server, so no rule reaches it.
+/// CueRule hides a server-started particle or sound from selected players
+/// without affecting gameplay resolution. Client-predicted cues (such as a
+/// player's own parry) never come from the server and cannot be hidden by a
+/// rule.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CueRule {
     /// sound is a game sound event's name, such as player.melee.parry.shared.
@@ -3208,16 +3208,20 @@ impl Message for CueRule {
     }
 }
 
-/// FieldValue is one field's value. The host accepts any numeric case for a
-/// numeric type and answers with the case its type reads as: a boolean, a
-/// number for a type of 32 bits or less and a handle, an integer for a 64-bit
-/// type, a vector or text.
+/// FieldValue holds a schema field value. For numeric fields, writes accept
+/// any numeric variant; reads return boolean, number (for <=32-bit numbers
+/// and entity handles), integer (for 64-bit integers), vector, or text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldValue {
+    /// Boolean is a boolean field value.
     Boolean(bool),
+    /// Number is a <=32-bit numeric value or entity handle.
     Number(f64),
+    /// Integer is a 64-bit integer value.
     Integer(i64),
+    /// Text is a string field value.
     Text(String),
+    /// Vector is a 3D vector field value.
     Vector(Vector),
 }
 
@@ -3375,11 +3379,10 @@ impl Message for EntityPlacement {
 pub struct EntityOptions {
     /// designer_name is the entity's designer name, such as npc_trooper_boss.
     pub designer_name: String,
-    /// subclass names the entity's game data entry, such as npc_boss_tier1 for
-    /// the lane Guardian, for an entity that reads one while spawning. Without
-    /// one, the entity uses the entry named for its class when the game has one,
-    /// and a class whose entries all have other names, such as npc_trooper, is
-    /// refused.
+    /// subclass names the entity's game data entry (e.g. npc_boss_tier1 for the
+    /// lane Guardian). If omitted, the game uses the entry matching the entity's
+    /// class name if one exists; classes without a matching default entry (such
+    /// as npc_trooper) are rejected.
     pub subclass: String,
     /// team is the entity's team number; 4 is neutral.
     pub team: i32,
@@ -3393,9 +3396,9 @@ pub struct EntityOptions {
     /// fields are schema fields the host writes after it creates the entity and
     /// before the entity spawns. A write that fails cancels the creation.
     pub fields: Vec<FieldWrite>,
-    /// transmit_always sends the entity to every client, past the game's own
-    /// rule, which never sends one without a model, such as a
-    /// point_clientui_dialog.
+    /// transmit_always forces the entity to be networked to all clients, bypassing
+    /// the engine's default rule that skips modelless entities (such as
+    /// point_clientui_dialog).
     pub transmit_always: Option<bool>,
 }
 
@@ -3480,17 +3483,22 @@ impl Message for KeyValue {
     }
 }
 
-/// EntityValue is a value a map gives an entity: a spawn key value or an
-/// input's parameter. An input reads its parameter as the type it takes, such
-/// as an integer for Skin or a color, as 0xRRGGBBAA, for Color, and does not
-/// convert text.
+/// EntityValue is a typed spawn key value or entity input parameter. Inputs
+/// require the exact expected type (e.g. integer for Skin, 0xRRGGBBAA color
+/// for Color) and do not coerce strings.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EntityValue {
+    /// Boolean is a boolean value.
     Boolean(bool),
+    /// Integer is an integer value.
     Integer(i32),
+    /// Number is a floating-point value.
     Number(f32),
+    /// Text is a string value.
     Text(String),
+    /// Vector is a 3D vector value.
     Vector(Vector),
+    /// Color is a packed 0xRRGGBBAA color value.
     Color(u32),
 }
 
@@ -3571,11 +3579,15 @@ impl Message for InputEvent {
 pub struct RiftState {
     /// scoring_team is the team holding the Rift, or zero.
     pub scoring_team: i32,
+    /// scoring_time is the elapsed time the holding team has scored.
     pub scoring_time: f32,
+    /// cash_in_started is the match time when the cash-in started.
     pub cash_in_started: f32,
+    /// give_up_time is the match time when the Rift will reset if uncontested.
     pub give_up_time: f32,
     /// next_spawn is when the Rift next opens.
     pub next_spawn: f32,
+    /// spawn_window is the duration of the Rift spawn window.
     pub spawn_window: f32,
 }
 
@@ -3630,14 +3642,15 @@ pub struct ControllerInfo {
     /// guid is SDL's joystick GUID in hexadecimal, which identifies the model
     /// and the way it is attached.
     pub guid: String,
-    /// vendor and product are the USB vendor and product IDs, or zero when the
-    /// device does not report them.
+    /// vendor is the USB vendor ID, or 0 if not reported.
     pub vendor: u32,
+    /// product is the USB product ID, or 0 if not reported.
     pub product: u32,
-    /// axes, buttons and hats count the device's raw inputs, which State's
-    /// lists follow.
+    /// axes is the number of axes reported by the device.
     pub axes: u32,
+    /// buttons is the number of buttons reported by the device.
     pub buttons: u32,
+    /// hats is the number of hat switches reported by the device.
     pub hats: u32,
     /// gamepad is true when SDL knows the device's gamepad layout, so State
     /// carries the gamepad layer.
@@ -3702,19 +3715,26 @@ impl Message for ControllerInfo {
 pub struct Gamepad {
     /// left_x, left_y, right_x and right_y are the sticks, from -1 to 1, with x
     /// positive to the right and y positive down, as SDL reports them.
+    /// left_x is the left stick horizontal axis (-1 to 1, positive right).
     pub left_x: f32,
+    /// left_y is the left stick vertical axis (-1 to 1, positive down).
     pub left_y: f32,
+    /// right_x is the right stick horizontal axis (-1 to 1, positive right).
     pub right_x: f32,
+    /// right_y is the right stick vertical axis (-1 to 1, positive down).
     pub right_y: f32,
-    /// left_trigger and right_trigger run from 0 at rest to 1 fully pulled.
+    /// left_trigger runs from 0 at rest to 1 fully pulled.
     pub left_trigger: f32,
+    /// right_trigger runs from 0 at rest to 1 fully pulled.
     pub right_trigger: f32,
     /// held lists the buttons held now.
     pub held: Vec<GamepadButton>,
     /// pressed and released list the buttons pressed and released since the
     /// previous state, once for each press, so a tap shorter than a server frame
     /// is listed in both.
+    /// pressed lists buttons pressed since the previous state.
     pub pressed: Vec<GamepadButton>,
+    /// released lists buttons released since the previous state.
     pub released: Vec<GamepadButton>,
 }
 
@@ -3780,7 +3800,9 @@ pub struct ControllerState {
     pub hats: Vec<u32>,
     /// pressed and released list the raw buttons, by index, pressed and
     /// released since the previous state, once for each press.
+    /// pressed lists button indices pressed since the previous state.
     pub pressed: Vec<u32>,
+    /// released lists button indices released since the previous state.
     pub released: Vec<u32>,
     /// gamepad is the gamepad layer, when the device has one.
     pub gamepad: Gamepad,
@@ -4014,12 +4036,11 @@ impl Message for ButtonBinding {
     }
 }
 
-/// CommandBinding maps one device's inputs to the fields of the player's user
-/// commands. The player's client applies it to each state it reads and hands
-/// the result to its host application, which may carry it in the commands the
-/// game sends, so the server receives the device's input with each command
-/// instead of a round trip later. Modlock itself writes nothing into the
-/// game.
+/// CommandBinding maps a device's inputs to player user-command fields. The
+/// client applies the binding to each controller state and passes the result
+/// to the host application so it can be sent alongside game commands
+/// (avoiding an extra round trip). Modlock itself does not inject input into
+/// the game.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommandBinding {
     /// guid picks the device by its ControllerInfo guid. Empty picks the
@@ -4149,9 +4170,9 @@ impl Message for PlayerControllers {
     }
 }
 
-/// MovementSample is one watched hero's movement on one tick, as the game keeps
-/// it. A hero whose position, velocity or ground the game does not provide has
-/// no sample; another field the game did not provide is absent or zero.
+/// MovementSample captures a watched hero's movement state on a single tick.
+/// No sample is emitted if position, velocity, or grounded state is
+/// unavailable; other unavailable fields are omitted or zero.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MovementSample {
     /// player is the hero's player slot.
@@ -4162,20 +4183,23 @@ pub struct MovementSample {
     pub position: Vector,
     /// velocity is the hero's motion in units per second.
     pub velocity: Vector,
-    /// grounded is true while the hero stands on something. sliding, mantling,
-    /// climbing and dashing are the game's movement states.
+    /// grounded is true when the hero is standing on ground.
     pub grounded: bool,
+    /// sliding is true when the hero is sliding.
     pub sliding: bool,
+    /// mantling is true when the hero is mantling.
     pub mantling: bool,
+    /// climbing is true when the hero is climbing.
     pub climbing: bool,
+    /// dashing is true when the hero is dashing.
     pub dashing: bool,
-    /// jump_ability is the hero's jump ability, and wall_jumps the game's count of
-    /// consecutive wall jumps on it.
+    /// jump_ability is the jump ability entity handle.
     pub jump_ability: u32,
+    /// wall_jumps is the number of consecutive wall jumps performed.
     pub wall_jumps: i32,
-    /// mantle_ability is the hero's mantle ability, and mantle_start the game time
-    /// its latest mantle began.
+    /// mantle_ability is the mantle ability entity handle.
     pub mantle_ability: u32,
+    /// mantle_start is the match time when the latest mantle began.
     pub mantle_start: f32,
     /// wall_contact is where the hero was when the jump ability last found a wall
     /// to jump off; it holds still once no wall qualifies.
@@ -4198,9 +4222,9 @@ pub struct MovementSample {
     /// command is the movement the hero's player commanded since the last
     /// sample, absent before the game ran any of it.
     pub command: Option<MovementCommand>,
-    /// interactions are the map objects the hero collected or broke since the
-    /// last tick, as the game's own completion named the hero. A hero who stood
-    /// by, or only benefited from another's pickup, has none.
+    /// interactions lists map objects collected or broken by this hero since the
+    /// last tick (excluding bystanders or teammates who only received shared
+    /// pickup benefits).
     pub interactions: Vec<Interaction>,
 }
 
@@ -4307,6 +4331,7 @@ impl Message for MovementSample {
 /// Interaction is one completed interaction with a map object.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Interaction {
+    /// kind identifies the type of map object interaction.
     pub kind: InteractionKind,
     /// entity is the object's entity handle, which names it within this world
     /// only; origin and the names identify it across sessions.
@@ -4314,7 +4339,9 @@ pub struct Interaction {
     /// designer_name is the object's entity class, such as citadel_pickup_health,
     /// and subclass_id the hash of its subclass, such as the healing bat's
     /// citadel_pickup_health_float_in_world.
+    /// designer_name is the object's Hammer designer name.
     pub designer_name: String,
+    /// subclass_id is the object's game-data subclass ID.
     pub subclass_id: u32,
     /// origin is where the object stood before the interaction moved it: a
     /// vacuumed pickup's position as its vacuum began, otherwise its origin.
@@ -4372,21 +4399,27 @@ impl Message for Interaction {
     }
 }
 
-/// MovementCommand is the movement a player commanded over one tick. The
-/// server runs a player's commands as they arrive, so a tick may run several
-/// or none: every press among them is kept once, and a tick that ran none
-/// holds the last buttons without pressing them again.
+/// MovementCommand summarizes a player's input over one tick. Because the
+/// server processes commands as they arrive, a tick may execute zero or more
+/// commands: edge presses are deduplicated across commands in the tick, and
+/// ticks with no commands retain the last held buttons without re-triggering
+/// presses.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MovementCommand {
     /// held, changed and scroll are the game's InButtonState masks as Buttons
     /// bits: the buttons down, the buttons that went down or up, and the
     /// presses of scroll-wheel buttons.
+    /// held is the bitmask of buttons held at the end of the tick.
     pub held: u64,
+    /// changed is the bitmask of buttons pressed during the tick.
     pub changed: u64,
+    /// scroll is the bitmask of scroll-wheel button presses during the tick.
     pub scroll: u64,
-    /// forward, left and up are the movement axes, from -1 to 1.
+    /// forward is the forward/backward movement axis (-1 to 1).
     pub forward: f32,
+    /// left is the strafe left/right movement axis (-1 to 1).
     pub left: f32,
+    /// up is the vertical movement axis (-1 to 1).
     pub up: f32,
     /// grounded is true when the hero stood on something as the tick began.
     pub grounded: bool,
@@ -4478,11 +4511,15 @@ impl Message for LandedEvent {
 /// Steering is one recorded movement command and the pose its step ends on.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Steering {
+    /// command is the recorded movement command to execute.
     pub command: MovementCommand,
     /// position, velocity and grounded are the pose the next step ends on; the
     /// steps after it move on from there.
+    /// position is the resulting world position after the step.
     pub position: Option<Vector>,
+    /// velocity is the resulting velocity after the step.
     pub velocity: Vector,
+    /// grounded is whether the hero is grounded after the step.
     pub grounded: bool,
     /// facing is where the command looks, which aims the hero and its animation.
     pub facing: Angles,
@@ -4532,7 +4569,9 @@ pub struct DriveCommand {
     pub facing: Angles,
     /// forward and left are the movement axes, from -1 to 1, relative to the
     /// facing's yaw.
+    /// forward is the forward/backward input (-1 to 1).
     pub forward: f32,
+    /// left is the strafe left/right input (-1 to 1).
     pub left: f32,
     /// held holds down these buttons on every tick.
     pub held: u64,
@@ -4576,13 +4615,14 @@ impl Message for DriveCommand {
     }
 }
 
-/// StepState is where a hero the step module took stands.
+/// StepState reports the current state of a hero controlled by the step
+/// module.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StepState {
     /// Running is a hero the step module moves.
     Running(StepRunning),
-    /// Failed is a hero the step module failed for. The game's own movement
-    /// moves it until the next StepMovement.
+    /// Failed indicates the step module errored for this hero; native movement
+    /// takes over until the next StepMovement call.
     Failed(StepFailed),
 }
 
@@ -4645,7 +4685,7 @@ impl Message for StepRunning {
     }
 }
 
-/// StepFailed is a hero the step module failed for.
+/// StepFailed describes why the step module failed for a hero.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StepFailed {
     /// error says why: the module trapped, ran past its fuel, or returned a
@@ -4720,8 +4760,8 @@ pub struct NpcOptions {
     pub health: Option<i32>,
     /// max_health is the unit's maximum health; the default is health.
     pub max_health: Option<i32>,
-    /// lane is the lane the unit walks. A unit whose class walks none, unlike a
-    /// trooper, refuses it.
+    /// lane is the lane the unit follows; rejected for unit classes that do not
+    /// use lanes (unlike troopers).
     pub lane: Option<u32>,
     /// fields are schema fields the host writes after it creates the unit and
     /// before the unit spawns, such as m_iInitialTeamNum, which the game reads
@@ -4851,8 +4891,9 @@ pub struct NpcTarget {
     pub facing: Angles,
     /// velocity is the unit's motion in units per second.
     pub velocity: Option<Vector>,
-    /// health and max_health are the unit's health.
+    /// health is the unit's current health.
     pub health: i32,
+    /// max_health is the unit's maximum health.
     pub max_health: i32,
     /// lane is the lane a trooper walks; troopers need one.
     pub lane: Option<u32>,
@@ -5344,6 +5385,7 @@ impl Message for ConvarAnsweredEvent {
 /// away, as Players lists them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayersChangedEvent {
+    /// players lists all currently occupied player slots.
     pub players: Vec<Connection>,
 }
 
@@ -5500,6 +5542,7 @@ impl Message for PlayerLeftEvent {
 /// PlayersResponse lists the occupied player slots in slot order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayersResponse {
+    /// players lists all currently occupied player slots.
     pub players: Vec<Connection>,
 }
 
@@ -5540,10 +5583,9 @@ pub struct Connection {
     /// generation identifies the seat: it changes when a new player or bot takes
     /// the slot, and stays the same when an away player returns.
     pub generation: u32,
-    /// roles are what the player is to the running mods, as the program that
-    /// runs the host grants them. A role decides what a mod shows, such as an
-    /// unfinished feature for its testers; the platform that keeps a mod's
-    /// shared data checks its own writers.
+    /// roles are the permissions granted to the player by the host application.
+    /// Mods use roles to gate features (such as showing unfinished features to
+    /// testers); shared persistence services enforce their own writer checks.
     pub roles: Vec<ModRole>,
     /// away is true while the player's client is disconnected and the server
     /// holds their seat for them to return.
@@ -5600,7 +5642,9 @@ impl Message for Connection {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerPawn {
     /// player is the player's server slot.
+    /// player is the player's server slot.
     pub player: Player,
+    /// pawn is the player's current pawn.
     pub pawn: Pawn,
 }
 
@@ -5783,8 +5827,11 @@ impl Message for Pawn {
 /// the game counts them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerScore {
+    /// kills is the player's kill count.
     pub kills: i32,
+    /// deaths is the player's death count.
     pub deaths: i32,
+    /// assists is the player's assist count.
     pub assists: i32,
     /// last_hits counts enemy troopers and neutrals the player finished.
     pub last_hits: i32,
@@ -5850,7 +5897,9 @@ impl Message for PlayerScore {
 /// the target, which takes a position.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CameraValue {
+    /// Number is a scalar numeric value.
     Number(f32),
+    /// Position is a 3D world position.
     Position(Vector),
 }
 
@@ -6243,13 +6292,12 @@ pub struct HeroTarget {
     /// of health, max health, upgrade bonuses and timers. A bot's ability
     /// upgrades may grow while the restore runs.
     pub fresh: Option<bool>,
-    /// level sets the hero's level, and its souls to what that level needs. The
-    /// game raises a level once the hero's souls pass the next one and never
-    /// lowers one, so a level held with other souls would change within a
-    /// second. A hero with more souls than the level's band loses them, from its
-    /// wallet first; one with fewer gains wallet souls. A hero whose souls
-    /// already fit the level keeps them, and the restore fails if they cannot be
-    /// moved there.
+    /// level sets the hero's level and adjusts its souls into that level's
+    /// threshold band (because the game derives level from total souls and never
+    /// lowers level on its own). Excess souls are removed from the wallet first;
+    /// missing souls are added to the wallet. If souls already fall within the
+    /// level's band they are kept; if they cannot be adjusted into range, the
+    /// restore fails.
     pub level: Option<i32>,
     /// health and max_health set the hero's health and its base maximum. Both
     /// are required unless the target is fresh.
@@ -6441,7 +6489,9 @@ pub struct BotOptions {
 /// BotOptionsHero is the hero of a BotOptions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BotOptionsHero {
+    /// HeroName is the hero's display or internal name.
     HeroName(String),
+    /// HeroId is the numeric hero ID.
     HeroId(u32),
 }
 
@@ -6545,14 +6595,12 @@ pub struct Node {
     /// "inventory.xml": one or more segments of letters, digits, '_', '-' and
     /// '.', none of them "..", ending in ".xml".
     pub layout: String,
-    /// data is the JSON value a layout's script reads, or a route's value. The
-    /// renderer sets a layout's data as the modlock_data attribute of its panel
-    /// before loading the layout, and each route as the attribute
-    /// modlock_route_<route> of every layout of the mod. After a draw that
-    /// changes any of them it plays the sound event "modlock_data_changed",
-    /// which no sound has, so a script that registers for the unhandled
-    /// PlaySoundEffect event hears it and reads its attributes again. The
-    /// Panorama library scripts/modlock/layout.js does both for a layout.
+    /// data is a JSON string passed to a layout's script or a route node. The
+    /// renderer sets a layout's data on its panel's modlock_data attribute before
+    /// loading, and sets each route on modlock_route_<route> across all of the
+    /// mod's layouts. Whenever any value changes, it emits the silent sound event
+    /// "modlock_data_changed" so scripts listening for PlaySoundEffect know to
+    /// re-read attributes (handled automatically by scripts/modlock/layout.js).
     pub data: String,
     /// hide_hud lists the parts of the game's own HUD the renderer hides while
     /// the root holds them; only the root's list counts. A part shows again once
@@ -6641,35 +6689,29 @@ pub struct Node {
     /// counts. Aiming returns once no mod's root frees the cursor, so a mod that
     /// stops, a reset and a player who leaves all give the mouse back.
     pub free_cursor: bool,
-    /// free_cursor_asks counts the mod's explicit asks for the cursor. The player
-    /// can put the cursor away with the game's own keys, and that choice holds
-    /// until the count rises: a rise shows the cursor again while the root frees
-    /// it, and a screen that changes anything else leaves the player's choice be.
+    /// free_cursor_asks counts explicit requests to show the cursor. If the player
+    /// dismisses the cursor manually, it stays hidden on subsequent redraws until
+    /// this counter increments while free_cursor is true.
     pub free_cursor_asks: u32,
-    /// cues are sounds the player's game plays for them alone, each once; only
-    /// the root's list counts. The renderer plays each cue numbered above the
-    /// newest it has played for the mod, notes the list it first sees without
-    /// playing it, so a reloaded renderer plays nothing old, and plays a new UI
-    /// lifetime's list from its start. The list keeps only the last few cues.
+    /// cues are one-shot client-side sounds (root node only). The renderer plays
+    /// cues numbered higher than the last played cue, ignores any cues already
+    /// present when it first attaches (so reloads do not replay old sounds), and
+    /// plays from the start on a new UI lifetime. Keep only recent cues in the
+    /// list.
     pub cues: Vec<Cue>,
     /// timelines are the root's timed presentations, by id; only the root's
     /// list counts.
     pub timelines: Vec<Timeline>,
-    /// ability_bar_presses asks for clicks on the game's own ability bar: a click
-    /// on the icon or the upgrade pips of the ability in slot N, 0 to 3, reaches
-    /// the mod as a press of the node "ability:N", which no element's id can be.
-    /// The renderer's stock guard sends one press per click while it may hold
-    /// the game's HUD, so a handler left by an ended session sends nothing. Only
-    /// the root's flag counts.
+    /// ability_bar_presses (root node only) forwards clicks on the game's ability
+    /// bar icons or upgrade pips (slots 0-3) as UiPressEvent presses with node id
+    /// "ability:N" (reserved, cannot be used by mod nodes). Guarded against stale
+    /// session handlers so ended sessions emit nothing.
     pub ability_bar_presses: bool,
-    /// ability_display shows abilities in place of the ones the game shows for a
-    /// player's hero: on that player's row of the game's Tab screen, and for the
-    /// row marked own, on the player's own ability bar too. The game draws those
-    /// from the hero's standard abilities by slot, so an ability the mod gave
-    /// with replaceAbility shows as the one it replaced. The renderer's stock
-    /// guard draws them in the game's own frame, ring and pips, opens the game's
-    /// ability window for them, and gives the game's own back once the screen
-    /// stops asking or it may no longer hold the HUD. Only the root's rows count.
+    /// ability_display (root node only) overrides ability icons, frames, upgrade
+    /// pips, and tooltips on the Tab scoreboard—and on the player's own ability
+    /// bar for the row with own=true—allowing abilities swapped via
+    /// ReplaceAbility to display properly. Reverts to the game's defaults when
+    /// removed or when the session ends.
     pub ability_display: Vec<AbilityRow>,
     /// clock runs a label's time in the player's game, so the tree stays the
     /// same while the time changes. The label shows the time in place of its
@@ -6681,13 +6723,10 @@ pub struct Node {
     /// chat box's state in the player's game; a renderer that finds no chat box
     /// always shows the node.
     pub hide_in_chat: bool,
-    /// speaking shows the node only while the player sees this player name
-    /// speak on voice chat, and for a moment after, so a pause between words
-    /// does not blink it. The renderer reads the voice marks the game keeps on
-    /// the stock top bar's player panels, which stay while a mod hides the top
-    /// bar, and knows each player by the name the top bar shows; a renderer
-    /// that finds no top bar hides the node. A mod marks who is talking this
-    /// way without drawing the tree again as voices start and stop.
+    /// speaking shows the node only while the named player is speaking in voice
+    /// chat (with a short hold to avoid flickering between words), tracked via
+    /// the game's top-bar player panels even if the top bar is hidden. Hidden if
+    /// no top bar is found.
     pub speaking: String,
     /// menu configures the local lifetime of a menu's children.
     pub menu: Option<Menu>,
@@ -6744,10 +6783,15 @@ pub struct Node {
 /// NodeInput is the input of a Node.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeInput {
+    /// TextEntry configures a text input field.
     TextEntry(TextEntry),
+    /// Slider configures a numeric slider.
     Slider(Slider),
+    /// Toggle configures a boolean toggle switch.
     Toggle(Toggle),
+    /// Dropdown configures a selection dropdown.
     Dropdown(Dropdown),
+    /// Range configures a multi-handle range slider.
     Range(Range),
 }
 
@@ -7010,21 +7054,16 @@ impl Message for NodeVariablesEntry {
     }
 }
 
-/// List is a scrolling list of keyed rows, which may hold far more rows than a
-/// tree holds nodes. The mod keeps every row in order and sends here only the
-/// window of rows the player's renderer asked for with a UiWindowEvent, with
-/// the list's total, so the screen carries only the rows near the visible box
-/// and the renderer builds a panel only for those. Showing a list, or scrolling
-/// it, costs the window and not the list. The list scrolls with the mouse wheel
-/// over it.
+/// List is a virtualized scrolling list of keyed rows. The mod maintains the
+/// full ordered list and sends only the visible window requested by
+/// UiWindowEvent along with total, so network and panel costs scale with
+/// window size rather than total rows.
 ///
-/// The list takes the keyboard and controller as one panel and holds which
-/// row has the focus by key, so the focus stays on its row as rows arrive,
-/// leave or move, and passes to the next row, or the one before the last,
-/// when its own row leaves. The player chooses the focused row with Enter or
-/// the controller's confirm, or any row by clicking it, and the mod hears its
-/// key as the list's input. The mod's selected names the row it draws as
-/// chosen.
+/// Keyboard and controller navigation treat the list as a single focusable
+/// panel, tracking focus by row key across insertions, removals, and reorders
+/// (falling back to the next row, or previous if last, when the focused row
+/// is removed). Activating a row via click, Enter, or controller confirm
+/// emits a UiInputEvent with that row's key; selected marks the chosen row.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct List {
     /// row is the template each row draws: its nodes, at most 16, with the node
@@ -7038,14 +7077,18 @@ pub struct List {
     pub row_height: f32,
     /// first is the place of rows[0] in the whole list, and total the number of
     /// rows the list holds, at most 20,000.
+    /// first is the zero-based index of the first row in rows.
     pub first: u32,
+    /// total is the total number of rows in the list (at most 20,000).
     pub total: u32,
     /// rows holds the rows in the window the renderer asked for, in order: at
     /// most 256, each key distinct.
     pub rows: Vec<Row>,
     /// focus_style is laid over the focused row's own style, and selected_style
     /// over the selected row's.
+    /// focus_style is the style applied to the focused row (takes precedence over selected_style).
     pub focus_style: Option<Style>,
+    /// selected_style is the style applied to the selected row.
     pub selected_style: Option<Style>,
     /// selected is the key of the row the mod draws as chosen, or empty when
     /// the list holds no such row.
@@ -7189,7 +7232,9 @@ pub struct UiWindowEvent {
     pub node: String,
     /// first is the place of the first row, and count the number of rows, at
     /// most 256.
+    /// first is the zero-based index of the first requested row.
     pub first: u32,
+    /// count is the number of rows requested (at most 256).
     pub count: u32,
     /// focus is the key of the row that has the focus, or empty for none.
     pub focus: String,
@@ -7231,13 +7276,11 @@ impl Message for UiWindowEvent {
     }
 }
 
-/// Binding sets parts of one panel of a layout. A property the binding leaves
-/// unset keeps the author's value, and one it stops setting returns to it. The
-/// renderer looks the panel up only within the layout's own panel, so a
-/// binding reaches no other mod's panels and none of the game's. A panel the
-/// layout lacks leaves that binding undrawn, which the renderer logs once, and
-/// the rest drawn. When the game builds the layout again, the renderer finds
-/// the panels again and applies every binding.
+/// Binding overrides properties on a named panel inside a layout. Unset or
+/// cleared properties keep or revert to the layout's authored values. Lookups
+/// are scoped to this layout's subtree; missing panels are logged once and
+/// skipped without affecting other bindings, and bindings reapply
+/// automatically if the layout reloads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Binding {
     /// panel is the panel's id in the layout: one to 64 letters, digits, '_',
@@ -7247,11 +7290,10 @@ pub struct Binding {
     pub text: Option<String>,
     /// visible shows or hides the panel.
     pub visible: Option<bool>,
-    /// press makes the panel's press reach the mod as a press of the layout
-    /// node, as a layout's script sends one, with the panel's id as its action
-    /// and no payload. A layout that holds any binding takes presses only from
-    /// the bindings that press, so a press of a panel the mod no longer binds is
-    /// refused, and so is one its script sends.
+    /// press forwards clicks on the bound panel as UiPressEvent on the layout
+    /// node, using the panel id as action and an empty payload. When a layout has
+    /// any bindings, only panels with press=true can emit presses (script-sent
+    /// presses and unbound panels are rejected).
     pub press: bool,
     /// token is localized text, as a label's token is: '#' then letters, digits,
     /// '_', '-' and '.', shown in the player's language in place of text.
@@ -7609,11 +7651,14 @@ pub struct TimelineStep {
     /// earlier step gave them. A style change eases by the node's transition. As with
     /// hover, the style sets only the properties that a node's own style sets
     /// or that have a resting value to return to when the look ends.
+    /// classes lists the CSS classes applied during this timeline step.
     pub classes: Vec<String>,
+    /// style holds the style overrides applied during this timeline step.
     pub style: Option<Style>,
     /// sound is a game sound event to play at the step, named as Node's sound
     /// is, cut after seconds unless seconds is zero.
     pub sound: String,
+    /// seconds is the step duration in seconds (0 means indefinite).
     pub seconds: f32,
 }
 
@@ -7794,8 +7839,9 @@ impl Message for TextEntry {
 pub struct Slider {
     /// value is the number the slider holds.
     pub value: f32,
-    /// min and max bound the value; a max no greater than min means 0 to 1.
+    /// min is the minimum slider value (if max <= min, defaults to 0..1).
     pub min: f32,
+    /// max is the maximum slider value (if max <= min, defaults to 0..1).
     pub max: f32,
     /// step is the distance between the values the slider stops at; zero lets
     /// it stop anywhere.
@@ -7933,20 +7979,19 @@ impl Message for Dropdown {
     }
 }
 
-/// Range is a track with several handles the player drags along it, such as
-/// a minimum, a favored value and a maximum. The handles share the track's
-/// bounds and step and keep their order: a handle stops at its neighbors.
-/// While the player holds a handle the renderer moves it, and a redraw leaves
-/// it alone; the mod hears the handles move as they go and where every handle
-/// ended up when the player lets go, and a cancelled hold puts the handles
-/// back.
+/// Range is a multi-handle slider track (e.g. min, target, max). Handles
+/// share min, max, and step and cannot cross each other. While a handle is
+/// dragged, redraws do not overwrite its position; the mod receives live move
+/// events and final release values, or the handles revert if the drag is
+/// cancelled.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Range {
     /// handles are the track's handles in order along it, one to eight, each
     /// at least the one before.
     pub handles: Vec<RangeHandle>,
-    /// min and max bound every handle; a max no greater than min means 0 to 1.
+    /// min is the minimum range value (if max <= min, defaults to 0..1).
     pub min: f32,
+    /// max is the maximum range value (if max <= min, defaults to 0..1).
     pub max: f32,
     /// step is the distance between the values a handle stops at; zero lets it
     /// stop anywhere.
@@ -8149,19 +8194,26 @@ pub struct Style {
     pub border_color: u32,
     /// x and y place the node at an offset from its parent's top left corner,
     /// in pixels or a percent of the parent, outside the parent's flow.
+    /// x is the horizontal position in pixels or percent of parent.
     pub x: Option<Length>,
+    /// y is the vertical position in pixels or percent of parent.
     pub y: Option<Length>,
-    /// min_width, max_width, min_height and max_height bound the node's size.
+    /// min_width is the minimum width of the node.
     pub min_width: Option<Length>,
+    /// max_width is the maximum width of the node.
     pub max_width: Option<Length>,
+    /// min_height is the minimum height of the node.
     pub min_height: Option<Length>,
+    /// max_height is the maximum height of the node.
     pub max_height: Option<Length>,
     /// z_index draws the node above its siblings with a lower index; zero keeps
     /// the drawing order.
     pub z_index: i32,
     /// overflow_x and overflow_y decide what happens to children that do not fit
     /// across and down.
+    /// overflow_x controls horizontal overflow behavior.
     pub overflow_x: Overflow,
+    /// overflow_y controls vertical overflow behavior.
     pub overflow_y: Overflow,
     /// gradient fills the node with a gradient in place of its background.
     pub gradient: Option<Gradient>,
@@ -8450,9 +8502,13 @@ impl Clip {
 /// from its top or left edge.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipRect {
+    /// top is the top edge offset.
     pub top: f32,
+    /// right is the right edge offset.
     pub right: f32,
+    /// bottom is the bottom edge offset.
     pub bottom: f32,
+    /// left is the left edge offset.
     pub left: f32,
 }
 
@@ -8604,8 +8660,9 @@ impl Message for GradientStop {
 /// Shadow is a soft shadow under text or around a box.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shadow {
-    /// x and y offset the shadow, in pixels.
+    /// x is the horizontal shadow offset in pixels.
     pub x: f32,
+    /// y is the vertical shadow offset in pixels.
     pub y: f32,
     /// blur softens the shadow's edge, in pixels.
     pub blur: f32,
@@ -8660,8 +8717,9 @@ impl Message for Shadow {
 /// Transform moves, scales and rotates a node as drawn.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Transform {
-    /// translate_x and translate_y move the node, in pixels.
+    /// translate_x is the horizontal translation in pixels.
     pub translate_x: f32,
+    /// translate_y is the vertical translation in pixels.
     pub translate_y: f32,
     /// scale_x and scale_y scale the node; unset is 1.
     pub scale_x: Option<f32>,
@@ -8769,9 +8827,13 @@ impl Message for Transition {
 /// to 1; a y outside 0 to 1 overshoots.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Curve {
+    /// x1 is the first control point's X coordinate (0 to 1).
     pub x1: f32,
+    /// y1 is the first control point's Y coordinate.
     pub y1: f32,
+    /// x2 is the second control point's X coordinate (0 to 1).
     pub x2: f32,
+    /// y2 is the second control point's Y coordinate.
     pub y2: f32,
 }
 
@@ -9379,6 +9441,7 @@ impl Message for Measured {
 /// UiRequest changes the interface the mod shows one player.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiRequest {
+    /// player is the target player slot.
     pub player: Player,
     /// change updates the player's tree.
     pub change: Change,
@@ -9987,9 +10050,9 @@ impl Message for PrecacheOptions {
     }
 }
 
-/// ScoreConnection names a human connection to the mod's game. The scores
-/// service's synchronous Bind method checks the live connection and returns
-/// this message with proof the mod can keep to report the result after a leave.
+/// ScoreConnection identifies a human player's game connection. Returned by
+/// the synchronous Bind method with a proof token that lets the mod report
+/// scores even after the player disconnects.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScoreConnection {
     /// slot is the player's server slot.
@@ -10034,8 +10097,8 @@ impl Message for ScoreConnection {
     }
 }
 
-/// Teammate is one more player a team's score or a team's read names, with
-/// the connection that shows the player is in the game.
+/// Teammate identifies an additional team member and their connection proof
+/// for team score reports and reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Teammate {
     /// player is the teammate's server slot.
@@ -10559,7 +10622,9 @@ impl Message for Member {
 /// SelectHero is the hero of a SelectHeroRequest.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectHero {
+    /// HeroName is the hero's display or internal name.
     HeroName(String),
+    /// HeroId is the numeric hero ID.
     HeroId(u32),
 }
 
@@ -10713,11 +10778,10 @@ impl Player {
         )
     }
 
-    /// select_hero gives the player a hero on a team, 2 or 3, and returns the
-    /// hero's identifier as Pawn.hero reports it. The hero appears on a later
-    /// frame. A hero the player picked through the game's Change Hero wins: the
-    /// game removes the old hero before it spawns the pick, and a call in that
-    /// gap, up to 5 seconds, fails and leaves the pick to land.
+    /// select_hero assigns a hero to the player on team 2 or 3 and returns its
+    /// Pawn.hero ID (the hero spawns on a later frame). If the player is mid-swap
+    /// via the game's Change Hero UI, calls during the ~5-second transition fail
+    /// so the player's pick takes precedence.
     pub fn select_hero(self, hero: &SelectHero, team: i32) -> Option<u32> {
         host::call(
             "SelectHero",
@@ -11037,13 +11101,11 @@ impl Player {
         })
     }
 
-    /// buy_item buys an item for the hero as the shop does, under the shop's own
-    /// rules and for the souls it charges, or fails and charges nothing when the
-    /// shop refuses, as away from the shop or without the souls. With imbue, an
-    /// imbuing item strengthens whatever ability the hero holds in that slot, 0
-    /// to 3, including one ReplaceAbility put there, which the game's own
-    /// buydependentitem refuses; the call fails, buying nothing, when the
-    /// ability does not accept it.
+    /// buy_item purchases an item through the shop using the hero's souls,
+    /// failing without cost if shop rules disallow it (e.g. out of shop range or
+    /// insufficient souls). For imbuing items, imbue targets slot 0-3—including
+    /// abilities placed by ReplaceAbility, which buydependentitem normally
+    /// rejects—and fails without buying if the ability cannot be imbued.
     pub fn buy_item(self, item: impl AsRef<str>, imbue: Option<u32>, source: Option<u32>) -> bool {
         host::send("BuyItem", |out| {
             if self.slot() != 0 {
@@ -11079,17 +11141,13 @@ impl Player {
         })
     }
 
-    /// replace_ability puts the ability named ability, untrained unless keep
-    /// carries the old one's progress, in the hero's ability slot index, as
-    /// Ability.slot, removing the ability there. The game trains and upgrades an
-    /// ability in slots 0 to 3 by its slot, so a player holds the upgrade key and
-    /// presses the slot's ability key to spend ability points on it, and training
-    /// an untrained one costs an ability unlock. A hero change or ResetHero gives
-    /// the hero its own abilities again, so a mod that keeps a swap replaces
-    /// again then. An ability from another hero loads its models and particles
-    /// only if Precache named that hero and those resources before the world
-    /// loaded; otherwise its first effect stalls the game on a blocking load and
-    /// the game reports an assertion.
+    /// replace_ability replaces the hero's ability in slot index (matching
+    /// Ability.slot) with the named ability, untrained unless keep transfers the
+    /// old ability's progress. Players train and upgrade swapped abilities in
+    /// slots 0-3 normally using ability unlocks and points. Swaps are reset by
+    /// hero changes or ResetHero. To avoid a blocking-load stall and engine
+    /// assertion on first cast, precache the source hero and its resources via
+    /// Precache before the world loads.
     pub fn replace_ability(self, index: u32, ability: impl AsRef<str>, keep: Option<bool>) -> bool {
         host::send("ReplaceAbility", |out| {
             if self.slot() != 0 {
@@ -12166,20 +12224,15 @@ pub fn read_modifier_field(entity: u32, modifier: impl AsRef<str>, class_name: i
     ).flatten()
 }
 
-/// write_field writes one schema field of a live entity and sends the change
-/// to the players. The value takes the form ReadField returns for the type.
-/// Text goes only to a symbol field (string_t, such as the m_DialogXMLName of
-/// a point_clientui_world_panel), with {addon} replaced by the mod's content
-/// addon as in an entity's key values; a CUtlString field owns its text and
-/// cannot be written. A write to the match's state sends all of it, so
-/// players already in the match see the change, and a write to a model part,
-/// as ReadField names them, sends the entity. A client builds a client UI
-/// entity's panel only when it creates the entity, so a write to
-/// m_DialogXMLName sends every client a full update on the next frame, which
-/// creates every entity again; the players' game stalls briefly, so write a
-/// layout when it changes, not every frame. It refuses the fields that
-/// name a console line or a script, such as m_iszPrivateVScripts, here and
-/// among the fields CreateEntity writes before spawn.
+/// write_field updates a schema field on a live entity and networks the
+/// change (matching ReadField's types). String writes only support string_t
+/// symbol fields (with {addon} expanded, e.g.
+/// point_clientui_world_panel.m_DialogXMLName), not CUtlString fields.
+/// Writing match state re-sends full state to connected players; writing
+/// model-part fields re-sends the entity. Writing m_DialogXMLName forces a
+/// full-update entity recreate on all clients (causing a brief stall), so
+/// only write it when it actually changes. Console-command and script fields
+/// (such as m_iszPrivateVScripts) are rejected here and in CreateEntity.
 pub fn write_field(entity: u32, class_name: impl AsRef<str>, field: impl AsRef<str>, r#type: FieldType, value: &FieldValue) -> bool {
     host::send("WriteField", |out| {
         if entity != 0 {
@@ -12392,15 +12445,13 @@ pub fn hold_modifier_state(entity: u32, state: impl AsRef<str>, active: Option<b
     })
 }
 
-/// set_free_for_all turns free-for-all on or off for the running mod, over the
-/// Manifest's free_for_all default. While on, the host seats each new player
-/// on the smaller team with no team screen, holds friendly fire on every
-/// hero, makes teammates enemies to abilities, projectiles and target
-/// checks, and ignores changeteam commands. The stock hero picker does not
-/// open for a seated player, so the mod gives each seated player whose pawn
-/// has hero 0 a hero with SelectHero. Turning it off releases the friendly
-/// fire holds and restores stock team relations; players keep their teams.
-/// Clients still draw teammates as allies.
+/// set_free_for_all toggles free-for-all mode at runtime, overriding
+/// Manifest.free_for_all. While enabled, new players are seated on the
+/// smaller team without a team screen (so the mod must assign a hero via
+/// SelectHero when Pawn.hero is 0), changeteam is ignored, friendly fire is
+/// enabled, and teammates are treated as enemies by abilities, projectiles,
+/// and targeting (though clients still draw teammates as allies). Disabling
+/// it restores normal team relations while keeping current teams.
 pub fn set_free_for_all(enabled: bool) -> bool {
     host::send("SetFreeForAll", |out| {
         if enabled {
@@ -12409,13 +12460,12 @@ pub fn set_free_for_all(enabled: bool) -> bool {
     })
 }
 
-/// set_team_seating turns team seating on or off for the running mod. While
-/// on, the host seats each player who joins with no team on the smaller
-/// team with no team screen; friendly fire and changeteam stay as the game
-/// has them. The stock hero picker does not open for a seated player, so
-/// the mod gives each seated player whose pawn has hero 0 a hero with
-/// SelectHero. Free-for-all seats players this
-/// way whatever this says. Turning it off leaves players on their teams.
+/// set_team_seating toggles automatic team seating for unassigned players
+/// (overridden to on while free-for-all is active). When enabled, new players
+/// are seated on the smaller team without a team screen or hero picker
+/// (assign a hero via SelectHero when Pawn.hero is 0), while friendly fire
+/// and changeteam behave normally. Disabling it leaves existing players on
+/// their teams.
 pub fn set_team_seating(enabled: bool) -> bool {
     host::send("SetTeamSeating", |out| {
         if enabled {
@@ -13299,15 +13349,14 @@ pub trait OnJoin: Mod {
     /// ready.
     fn player_returned(&mut self, event: &PlayerReturnedEvent) {}
 
-    /// player_left reports each joined player leaving the mod, once, when their
-    /// seat ends: a bot removed, a human kicked or released by the program that
-    /// runs the host, or a human away past the game's limit. A human whose
-    /// client merely disconnects is away first. The leave arrives before the
-    /// engine frees the slot, so the slot and hero still read, and before the
-    /// PlayersChanged that drops them. Modlock then clears what the seat left:
-    /// its hero is killed and kept down, and its controller leaves its team. A
-    /// disconnect the mod causes during its own event, such as removing a bot,
-    /// arrives after that event returns.
+    /// player_left fires once when a joined player's seat ends (bot removed,
+    /// human kicked/released by the host application, or away timeout expired;
+    /// plain disconnects emit PlayerAway first). It fires before the engine frees
+    /// the slot (so slot and hero are still readable) and before the
+    /// PlayersChanged that removes them. Modlock then kills the hero, prevents
+    /// respawn, and removes the controller from its team. A disconnect triggered
+    /// by the mod during its own event (e.g. removing a bot) fires after that
+    /// event returns.
     fn player_left(&mut self, event: &PlayerLeftEvent) {}
 }
 
