@@ -34,10 +34,11 @@ thread_local! {
     /// reads after modlock_event returns.
     static EVENT: Cell<(Vec<u8>, Vec<u8>)> = const { Cell::new((Vec::new(), Vec::new())) };
 
-    /// The revision counts the moments the game may have changed under the
-    /// mod, and depth is how many events are running. Two reads at one
-    /// revision inside an event see the same game.
-    static REVISION: Cell<(u64, u32)> = const { Cell::new((0, 0)) };
+    /// The pawn revision counts the moments a player's Pawn may have changed:
+    /// each event delivery and each mutating host call not known to leave
+    /// every pawn intact. depth is how many events are running. Two pawn
+    /// reads at one revision inside an event see the same pawns.
+    static PAWN_REVISION: Cell<(u64, u32)> = const { Cell::new((0, 0)) };
 
     /// The events counts the events the host delivered, the running one
     /// included, so a reader can keep a finding for one event alone.
@@ -67,6 +68,65 @@ fn exchange(call: &[u8], reply: &mut Vec<u8>) {
     fake::exchange(call, reply);
 }
 
+/// keeps_pawns reports whether method is a mutating host call that cannot
+/// change any player's Pawn fields, so calling it during an event does not
+/// force a fresh Pawns batch.
+fn keeps_pawns(method: &str) -> bool {
+    matches!(
+        method,
+        "Log"
+            | "AddMetric"
+            | "WriteFile"
+            | "CallService"
+            | "StartServiceCall"
+            | "StartConvarQuery"
+            | "Ui"
+            | "ShowUi"
+            | "HideUi"
+            | "HideHud"
+            | "FreeCursor"
+            | "CenterText"
+            | "Announce"
+            | "Chat"
+            | "HideCues"
+            | "ScreenEffect"
+            | "ClearScreenEffect"
+            | "SetText"
+            | "EmitSound"
+            | "AdjustSound"
+            | "StopSound"
+            | "Sound"
+            | "SilenceVoice"
+            | "SilencePlayerVoice"
+            | "Precache"
+            | "CreateParticle"
+            | "CreateModel"
+            | "CreateText"
+            | "CreateFog"
+            | "CreatePickup"
+            | "MoveObject"
+            | "RemoveObject"
+            | "SetObjectHidden"
+            | "ShowObjectToAll"
+            | "ShowObjectOnlyTo"
+            | "ShowEntityToAll"
+            | "ShowEntityOnlyTo"
+            | "BlockInput"
+            | "BlockPlayerInput"
+            | "RemapInput"
+            | "WatchInput"
+            | "WatchMovement"
+            | "WatchControllers"
+            | "WatchProjectiles"
+            | "HoldReload"
+            | "HoldMatchClock"
+            | "SetTeamSeating"
+            | "SetFreeForAll"
+            | "SetPlayerSetting"
+            | "StartingSouls"
+    )
+}
+
 /// call calls one Host method. request appends the method's encoded request,
 /// and response reads its result from the encoded response. It returns None
 /// when the call failed, which the host logs, or when the response is not
@@ -77,12 +137,14 @@ pub fn call<R>(
     response: impl FnOnce(&mut Reader) -> Result<R, Error>,
 ) -> Option<R> {
     let result = ask(method, request, response);
-    // The call may have changed the game, so what a reader kept before it is
-    // no longer known to stand.
-    REVISION.with(|revision| {
-        let (count, depth) = revision.get();
-        revision.set((count + 1, depth));
-    });
+    // Advance the pawn revision unless the call is known to leave every pawn
+    // intact.
+    if !keeps_pawns(method) {
+        PAWN_REVISION.with(|revision| {
+            let (count, depth) = revision.get();
+            revision.set((count + 1, depth));
+        });
+    }
     result
 }
 
@@ -122,29 +184,29 @@ pub fn send(method: &str, request: impl FnOnce(&mut Vec<u8>)) -> bool {
     call(method, request, |_| Ok(())).is_some()
 }
 
-/// enter_event starts a delivery: it counts the event and moves the
+/// enter_event starts a delivery: it counts the event and moves the pawn
 /// revision, since the game ran since the last one.
 fn enter_event() {
-    REVISION.with(|revision| {
+    PAWN_REVISION.with(|revision| {
         let (count, depth) = revision.get();
         revision.set((count + 1, depth + 1));
     });
     DELIVERED.with(|delivered| delivered.set(delivered.get() + 1));
 }
 
-/// leave_event ends a delivery and moves the revision again, since the game
-/// runs after it.
+/// leave_event ends a delivery and moves the pawn revision again, since the
+/// game runs after it.
 fn leave_event() {
-    REVISION.with(|revision| {
+    PAWN_REVISION.with(|revision| {
         let (count, depth) = revision.get();
         revision.set((count + 1, depth.saturating_sub(1)));
     });
 }
 
-/// revision returns the current revision while an event runs, or None
-/// outside one, where the game may change between any two calls.
-pub(crate) fn revision() -> Option<u64> {
-    REVISION.with(|revision| {
+/// pawn_revision returns the current pawn revision while an event runs, or
+/// None outside one, where the game may change between any two calls.
+pub(crate) fn pawn_revision() -> Option<u64> {
+    PAWN_REVISION.with(|revision| {
         let (count, depth) = revision.get();
         (depth > 0).then_some(count)
     })

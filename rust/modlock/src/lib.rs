@@ -106,8 +106,8 @@ pub use puppet::{Pose, Puppet, PuppetOptions, PuppetState, Track, GHOST_STATES, 
 pub use replayed_damage::{replay_damage, ReplayedHit};
 pub use restore::{restore_hero, HeroSnapshot};
 pub use runtime::{
-    after, command, connection_of_steam_id, every, modifier_event, players, sequence,
-    CommandHandler, Timer,
+    after, command, connection_of_steam_id, every, last_frame_phases, modifier_event, players,
+    sequence, CommandHandler, FramePhases, Timer,
 };
 pub use scores::{bind_score_player, read_board, report_match, report_score, ScoreRefusal};
 pub use seating::{set_respawn_delay, Seating};
@@ -154,7 +154,8 @@ pub mod prelude {
     pub use crate::replayed_damage::{replay_damage, ReplayedHit};
     pub use crate::restore::{restore_hero, HeroSnapshot};
     pub use crate::runtime::{
-        after, command, connection_of_steam_id, every, modifier_event, players, sequence, Timer,
+        after, command, connection_of_steam_id, every, last_frame_phases, modifier_event, players,
+        sequence, FramePhases, Timer,
     };
     pub use crate::scores::{
         bind_score_player, read_board, report_match, report_score, ScoreRefusal,

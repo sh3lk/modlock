@@ -296,6 +296,15 @@ fn a_pawn_read_keeps_what_its_event_read_until_the_game_may_change() {
         assert_eq!(one.pawn(), first);
         assert_eq!(take_methods(&calls), ["Pawns"]);
 
+        // Non-pawn calls (Log, CenterText, BlockInput) keep the cached pawns
+        // intact.
+        host::send("Log", |_| {});
+        host::send("CenterText", |_| {});
+        host::send("BlockInput", |_| {});
+        assert_eq!(one.pawn(), first);
+        assert_eq!(two.pawn().map(|pawn| pawn.health), Some(200));
+        assert_eq!(take_methods(&calls), ["Log", "CenterText", "BlockInput"]);
+
         // A call that may write drops the reads; unchanged bytes keep their
         // Pawn, and changed ones decode anew.
         seen.borrow_mut().insert(2, 150);
@@ -304,6 +313,7 @@ fn a_pawn_read_keeps_what_its_event_read_until_the_game_may_change() {
         assert_eq!(two.pawn().map(|pawn| pawn.health), Some(150));
         assert_eq!(take_methods(&calls), ["SetStamina", "Pawn", "Pawns"]);
     }));
+    assert_eq!(crate::last_frame_phases().pawn_cache_rebuilds, 1);
 
     // The next event reads again, since the game ran between them, and the
     // bytes changed, so it decodes a new Pawn.
@@ -313,6 +323,7 @@ fn a_pawn_read_keeps_what_its_event_read_until_the_game_may_change() {
         assert_eq!(one.pawn().map(|pawn| pawn.health), Some(90));
         assert_eq!(take_methods(&calls), ["Pawn"]);
     }));
+    assert_eq!(crate::last_frame_phases().pawn_cache_rebuilds, 0);
 
     // A failed Pawns leaves the rest of its event to single reads, and the
     // next event batches again.
@@ -3114,4 +3125,17 @@ fn new_host_calls_encode_and_decode() {
         methods,
         ["HideCues", "WatchControllers", "StepMovement", "StepState"]
     );
+}
+
+/// Frame phase telemetry starts at zero on a fresh mod thread.
+#[test]
+fn frame_phase_telemetry_starts_at_zero() {
+    std::thread::spawn(|| {
+        crate::pawns::reset_pawn_batch_reads();
+        assert_eq!(crate::pawns::pawn_cache_rebuilds(), 0);
+        let phases = crate::last_frame_phases();
+        assert_eq!(phases, crate::FramePhases::default());
+    })
+    .join()
+    .unwrap();
 }

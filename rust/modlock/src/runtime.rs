@@ -8,6 +8,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::generated::{
     serve_mod, ChatEvent, CommandEvent, CommandResult, Connection, ConvarAnsweredEvent,
@@ -17,7 +18,7 @@ use crate::generated::{
     UiOverlayEvent, UiPlacementEvent, UiPressEvent, UiWindowEvent,
 };
 use crate::wire::{Error, Message};
-use crate::{budget, convar, host, seating, services, Player};
+use crate::{budget, convar, host, pawns, seating, services, Player};
 
 /// RESPAWNED is the game's modifier event for a hero entering play.
 const RESPAWNED: &str = "PLAYER_RESPAWNED";
@@ -74,8 +75,34 @@ struct State {
     tenures: HashMap<i32, u32>,
 }
 
+/// FramePhases holds the timing breakdown (microseconds) of the last Frame
+/// event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FramePhases {
+    /// timers_micros is time spent in scheduled timers and deferred UI/command
+    /// callbacks before the mod's frame handler ran.
+    pub timers_micros: u64,
+    /// ui_advance_micros is time spent in the library's UI advance step.
+    pub ui_advance_micros: u64,
+    /// mod_frames_micros is time spent inside the mod's frame handler.
+    pub mod_frames_micros: u64,
+    /// pawn_cache_rebuilds counts extra Pawns batch fetches in the frame
+    /// beyond the first.
+    pub pawn_cache_rebuilds: u32,
+}
+
 thread_local! {
     static STATE: RefCell<State> = RefCell::default();
+
+    /// LAST_PHASES holds the phase timing breakdown of the last Frame event.
+    static LAST_PHASES: Cell<FramePhases> = const {
+        Cell::new(FramePhases {
+            timers_micros: 0,
+            ui_advance_micros: 0,
+            mod_frames_micros: 0,
+            pawn_cache_rebuilds: 0,
+        })
+    };
 
     /// The interface library's part in the events, once the mod shows an
     /// interface.
@@ -84,6 +111,12 @@ thread_local! {
     /// The parts the library's helpers take in the events, once the mod
     /// uses them.
     static HOOKS: Cell<Hooks> = const { Cell::new(Hooks { restored: None, puppets: None, chat: None }) };
+}
+
+/// last_frame_phases returns the phase timing breakdown of the last Frame
+/// event.
+pub fn last_frame_phases() -> FramePhases {
+    LAST_PHASES.with(Cell::get)
 }
 
 /// Hooks are the parts the library's helpers take in the events. A helper
@@ -531,11 +564,15 @@ pub(crate) fn deliver<M: Mod + 'static>(
         }
         "Frame" => {
             let event = FrameEvent::decode(request)?;
+            pawns::reset_pawn_batch_reads();
             budget::begin_frame(event.budget_microseconds);
+            let t0 = Instant::now();
             advance(m, event.time_seconds);
+            let t1 = Instant::now();
             if let Some(interface) = INTERFACE.get() {
                 (interface.tick)(m, event.time_seconds);
             }
+            let t2 = Instant::now();
             if let Some(puppets) = HOOKS.get().puppets {
                 puppets(&event);
             }
@@ -545,7 +582,16 @@ pub(crate) fn deliver<M: Mod + 'static>(
             // frame.
             m.frame(&event);
             seating::frame(event.time_seconds);
+            let t3 = Instant::now();
             budget::end_frame();
+            LAST_PHASES.with(|phases| {
+                phases.set(FramePhases {
+                    timers_micros: t1.saturating_duration_since(t0).as_micros() as u64,
+                    ui_advance_micros: t2.saturating_duration_since(t1).as_micros() as u64,
+                    mod_frames_micros: t3.saturating_duration_since(t2).as_micros() as u64,
+                    pawn_cache_rebuilds: pawns::pawn_cache_rebuilds(),
+                });
+            });
         }
         // Claim a command that has a handler and run it with the next frame.
         // The server reads a client's commands under a CPU budget and drops
