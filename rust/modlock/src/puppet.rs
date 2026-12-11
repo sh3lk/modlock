@@ -259,8 +259,13 @@ impl Puppet {
         self.body.borrow().rate
     }
 
-    /// set_rate sets the playback speed.
+    /// set_rate sets the playback speed: 1 is real time, 0.5 half speed,
+    /// negative runs backward. Non-finite values are ignored so playback
+    /// position stays valid.
     pub fn set_rate(&self, rate: f64) {
+        if !rate.is_finite() {
+            return;
+        }
         self.body.borrow_mut().rate = rate;
     }
 

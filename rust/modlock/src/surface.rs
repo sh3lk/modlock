@@ -1,9 +1,17 @@
 //! surface traces local map surfaces around a moving body and measures each
 //! flat surface into a bounded rectangle so a server-traced physics step can
 //! send stable local geometry to a predicting client ahead of contact.
+//!
+//! Measuring probes a surface along four lines from the hit, so a hole or a gap
+//! that falls between two probes is covered by the rectangle. Every frame the
+//! tracker checks its held rectangles against the rays it has already cast: a
+//! ray that crosses a rectangle where no surface is (confirmed by one short
+//! probe there) proves the rectangle covers air, and the tracker cuts it back
+//! to the surface's real edge on the side of a point known to be on it. The air
+//! points are kept, so a rectangle measured later on that plane is cut too.
 
 use crate::bits::Layers;
-use crate::generated::{trace, TraceOptions, Vector};
+use crate::generated::{trace, TraceOptions, TraceResult, Vector};
 
 /// Surface is a measured flat rectangle on a solid map surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +112,9 @@ pub struct SurfaceTrackerOptions {
     /// hit_slack is how far past a held rectangle's edge a hit still counts as
     /// it (default 4).
     pub hit_slack: f64,
+    /// trims_per_frame caps held rectangles cut back to an edge in one
+    /// prepare() call (default 2).
+    pub trims_per_frame: usize,
     /// normalize_normal maps a traced normal to the unit normal stored on each
     /// surface.
     pub normalize_normal: Option<Box<dyn FnMut(Vector) -> Vector>>,
@@ -126,6 +137,7 @@ impl Default for SurfaceTrackerOptions {
             probe_lift: 8.0,
             measures_per_frame: 2,
             hit_slack: 4.0,
+            trims_per_frame: 2,
             normalize_normal: None,
         }
     }
@@ -202,13 +214,15 @@ fn coplanar(n: Vector, d: f64, m: Vector, e: f64) -> bool {
 /// world_ray returns a SurfaceRay backed by Modlock's trace host call.
 pub fn world_ray(options: SurfaceRayOptions) -> SurfaceRay {
     Box::new(move |from, to| {
-        let hit = trace(&TraceOptions {
+        let Some(TraceResult::Hit(hit)) = trace(&TraceOptions {
             start: from,
             end: to,
             layers: Some(options.layers),
             exclude: Some(options.exclude),
             ..TraceOptions::default()
-        })?;
+        }) else {
+            return None;
+        };
         if hit.start_solid {
             return None;
         }
@@ -282,11 +296,46 @@ pub fn nearest_surface(from: Vector, range: f64, options: NearestSurfaceOptions)
 }
 
 /// Hit pairs a ray hit with its distance from the trace origin.
+#[derive(Clone, Copy)]
 struct Hit {
     position: Vector,
     normal: Vector,
     distance: f64,
 }
+
+/// Cast is one ray of a frame: its start, unit direction, length and hit.
+#[derive(Clone, Copy)]
+struct Cast {
+    from: Vector,
+    dir: Vector,
+    length: f64,
+    hit: Option<Hit>,
+}
+
+/// Air is a point on a plane where a ray and a probe found no surface.
+#[derive(Clone, Copy)]
+struct Air {
+    point: Vector,
+    normal: Vector,
+    distance: f64,
+}
+
+/// Held is a surface and a point known to lie on it (a hit or a probe).
+#[derive(Clone, Copy)]
+struct Held {
+    surface: Surface,
+    anchor: Vector,
+}
+
+/// MAX_AIR is how many air points the tracker remembers.
+const MAX_AIR: usize = 32;
+
+/// TRIM_RESOLUTION is how finely a cut finds the surface's edge, in units:
+/// fine enough that a gap narrower than the body stays closed to it.
+const TRIM_RESOLUTION: f64 = 1.0;
+
+/// GRAZE is the least |cos| between a ray and a normal for a crossing.
+const GRAZE: f64 = 0.05;
 
 /// fan returns dir and four directions tilted by angle along an orthonormal
 /// basis around dir.
@@ -327,7 +376,12 @@ pub struct SurfaceTracker {
     probe_lift: f64,
     measures_per_frame: usize,
     hit_slack: f64,
+    trims_per_frame: usize,
     normalize_normal: Box<dyn FnMut(Vector) -> Vector>,
+    /// anchors[i] is a point known to lie on surfaces[i].
+    anchors: Vec<Vector>,
+    /// air is the points found clear on a plane, newest last.
+    air: Vec<Air>,
 }
 
 impl SurfaceTracker {
@@ -356,7 +410,10 @@ impl SurfaceTracker {
             probe_lift: options.probe_lift,
             measures_per_frame: options.measures_per_frame,
             hit_slack: options.hit_slack,
+            trims_per_frame: options.trims_per_frame,
             normalize_normal,
+            anchors: Vec::new(),
+            air: Vec::new(),
         }
     }
 
@@ -366,31 +423,40 @@ impl SurfaceTracker {
         &self.surfaces
     }
 
-    /// clear forgets every held surface (for example after a teleport).
+    /// clear forgets every held surface and air point (for example after a
+    /// teleport).
     pub fn clear(&mut self) {
         self.surfaces.clear();
+        self.anchors.clear();
+        self.air.clear();
     }
 
     /// prepare casts this frame's lookahead fan and six axis rays around
-    /// center, measures up to measures_per_frame newly seen surfaces into
-    /// rectangles, and returns true if surfaces changed.
+    /// center, cuts back up to trims_per_frame held rectangles that a ray
+    /// proved cover air, measures up to measures_per_frame newly seen surfaces
+    /// into rectangles, and returns true if surfaces changed.
     pub fn prepare(&mut self, center: Vector, velocity: Vector, radius: f64) -> bool {
         let speed = velocity.length();
         let reach = speed * self.lookahead;
-        let mut hits = Vec::new();
+        let mut casts = Vec::with_capacity(11);
         if speed > 1e-6 {
             let dir = velocity * (1.0 / speed);
             for d in fan(dir, self.fan_angle) {
-                self.cast(&mut hits, center, d, radius + reach + self.near);
+                casts.push(self.cast(center, d, radius + reach + self.near));
             }
         }
         for axis in AXES {
-            self.cast(&mut hits, center, axis, radius + self.near + reach * 0.25);
+            casts.push(self.cast(center, axis, radius + self.near + reach * 0.25));
         }
+
+        // Cut back the held rectangles a ray crossed where there is no surface.
+        let mut changed = self.trim_held(&casts);
+
+        // Measure the nearest unseen surfaces up to measures_per_frame.
+        let mut hits: Vec<Hit> = casts.iter().filter_map(|c| c.hit).collect();
         hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
 
         let mut measured = 0;
-        let mut changed = false;
         for hit in &hits {
             if measured >= self.measures_per_frame {
                 break;
@@ -403,14 +469,252 @@ impl SurfaceTracker {
             };
             measured += 1;
             let surface = self.measure(hit);
-            if slot == self.surfaces.len() {
-                self.surfaces.push(surface);
-            } else {
-                self.surfaces[slot] = surface;
-            }
+            let Some(held) = self.cut_by_air(Held {
+                surface,
+                anchor: hit.position,
+            }) else {
+                continue;
+            };
+            self.hold(slot, Some(held));
             changed = true;
         }
         changed
+    }
+
+    /// trim_held checks each held rectangle against this frame's rays. Where a
+    /// ray crossed a rectangle's front face inside it and went on past without
+    /// meeting anything there, one short probe across the plane at the crossing
+    /// confirms the air (a ray that starts inside solid also returns no hit),
+    /// and the rectangle is cut back to the surface's edge, or dropped.
+    fn trim_held(&mut self, casts: &[Cast]) -> bool {
+        let mut checks = 0;
+        let mut changed = false;
+        for c in casts {
+            let mut i = 0;
+            while i < self.surfaces.len() {
+                if checks >= self.trims_per_frame {
+                    return changed;
+                }
+                let s = self.surfaces[i];
+                let Some(p) = self.crossing(c, &s) else {
+                    i += 1;
+                    continue;
+                };
+                checks += 1;
+                if self.on_surface(p, s.normal, s.distance) {
+                    i += 1;
+                    continue;
+                }
+                self.remember(Air {
+                    point: p,
+                    normal: s.normal,
+                    distance: s.distance,
+                });
+                let anchor = self.anchors.get(i).copied().unwrap_or(s.centre);
+                let held = self.cut_by_air(Held { surface: s, anchor });
+                let dropped = held.is_none();
+                self.hold(i, held);
+                if !dropped {
+                    i += 1;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// hold replaces slot i (or appends at surfaces.len()) with held, or drops
+    /// slot i when held is None.
+    fn hold(&mut self, i: usize, held: Option<Held>) {
+        if let Some(held) = held {
+            if i == self.surfaces.len() {
+                self.surfaces.push(held.surface);
+                self.anchors.push(held.anchor);
+            } else {
+                self.surfaces[i] = held.surface;
+                self.anchors[i] = held.anchor;
+            }
+        } else {
+            self.surfaces.remove(i);
+            self.anchors.remove(i);
+        }
+    }
+
+    /// crossing is where a ray passed through a surface's rectangle from its
+    /// front without meeting anything there, or None. A hit within hit_slack
+    /// of the plane (along the ray) counts as meeting it.
+    fn crossing(&self, c: &Cast, s: &Surface) -> Option<Vector> {
+        // Find where the ray reaches the plane from its front, within its
+        // length.
+        let cos = c.dir.dot(s.normal);
+        if cos > -GRAZE {
+            return None;
+        }
+        let height = c.from.dot(s.normal) - s.distance;
+        if height <= 0.0 {
+            return None;
+        }
+        let t = height / -cos;
+        if t > c.length {
+            return None;
+        }
+
+        // A hit at the plane or before it means the surface is there.
+        if let Some(hit) = c.hit {
+            if hit.distance <= t + self.hit_slack / -cos {
+                return None;
+            }
+        }
+
+        // Count the crossing only inside the rectangle.
+        let p = c.from + c.dir * t;
+        let o = surface_offsets(s, p);
+        (o.u <= 0.0 && o.v <= 0.0).then_some(p)
+    }
+
+    /// remember keeps an air point, forgetting the oldest past MAX_AIR.
+    fn remember(&mut self, a: Air) {
+        self.air.push(a);
+        if self.air.len() > MAX_AIR {
+            self.air.remove(0);
+        }
+    }
+
+    /// cut_by_air cuts a held surface back until it covers none of the
+    /// remembered air points on its plane; None when nothing of it is left.
+    fn cut_by_air(&mut self, held: Held) -> Option<Held> {
+        let mut h = held;
+        for i in 0..self.air.len() {
+            let a = self.air[i];
+            let s = h.surface;
+            if !coplanar(s.normal, s.distance, a.normal, a.distance) {
+                continue;
+            }
+            let o = surface_offsets(&s, a.point);
+            if o.u > 0.0 || o.v > 0.0 {
+                continue;
+            }
+            h = self.cut(h, a.point)?;
+        }
+        Some(h)
+    }
+
+    /// cut returns held cut back so it no longer covers the air point p: along
+    /// u or along v, whichever edge lies nearer p (the surface beside the air
+    /// is what a body passing there meets), at the surface's real edge between
+    /// p and the anchor's side, found by probing from p toward that side. The
+    /// anchor moves to the edge when the cut leaves it outside. None when
+    /// neither cut leaves any surface.
+    fn cut(&mut self, held: Held, p: Vector) -> Option<Held> {
+        // Place p and the anchor on the rectangle's own axes.
+        let s = held.surface;
+        let axes = plane_axes(s.normal);
+        let axes = [axes.u, axes.v];
+        let local = |q: Vector| {
+            let away = q - s.centre;
+            [away.dot(axes[0]), away.dot(axes[1])]
+        };
+        let at = local(p);
+        let anchor_at = local(held.anchor);
+
+        // Try a cut along each axis; keep the one whose edge lies nearest p.
+        let mut best: Option<(Held, f64, f64)> = None;
+        for k in [0usize, 1] {
+            // Find the surface's edge from p toward the anchor's side.
+            let toward = anchor_at[k] - at[k];
+            if toward.abs() < self.probe_resolution {
+                continue;
+            }
+            let sign = if toward > 0.0 { 1.0 } else { -1.0 };
+            let dir = axes[k] * sign;
+            let span = s.half[k] - at[k] * sign;
+            let Some(edge) = self.edge_from(p, s.normal, s.distance, dir, span) else {
+                continue;
+            };
+
+            // Keep the side from the edge to the far bound, away from p.
+            let (lo, hi) = if sign > 0.0 {
+                (at[k] + edge, s.half[k])
+            } else {
+                (-s.half[k], at[k] - edge)
+            };
+            if hi - lo <= 0.0 {
+                continue;
+            }
+            let mid = (lo + hi) * 0.5;
+            let kept = (hi - lo) * 0.5;
+            let half = if k == 0 {
+                [kept, s.half[1]]
+            } else {
+                [s.half[0], kept]
+            };
+            let area = half[0] * half[1];
+            if let Some((_, best_edge, best_area)) = best {
+                if best_edge < edge || (best_edge == edge && best_area >= area) {
+                    continue;
+                }
+            }
+            let surface = Surface {
+                normal: s.normal,
+                distance: s.distance,
+                centre: s.centre + axes[k] * mid,
+                half,
+            };
+            let anchor = if anchor_at[k] >= lo && anchor_at[k] <= hi {
+                held.anchor
+            } else {
+                p + dir * edge
+            };
+            best = Some((Held { surface, anchor }, edge, area));
+        }
+        best.map(|(held, _, _)| held)
+    }
+
+    /// edge_from is how far from the air point p along dir the surface starts:
+    /// stepping out by powers of two from probe_resolution up to span, then
+    /// refined to TRIM_RESOLUTION, always ending on a probe that found the
+    /// surface; None when no probe within span finds it.
+    fn edge_from(&mut self, p: Vector, n: Vector, d: f64, dir: Vector, span: f64) -> Option<f64> {
+        // Step out until a probe finds the surface.
+        if span.is_nan() || span < TRIM_RESOLUTION {
+            return None;
+        }
+        let mut off = 0.0;
+        let mut on = 0.0;
+        let mut s = self.probe_resolution;
+        while on == 0.0 {
+            let step = s.min(span);
+            if self.on_surface(p + dir * step, n, d) {
+                on = step;
+            } else if step >= span {
+                return None;
+            } else {
+                off = step;
+            }
+            s *= 2.0;
+        }
+
+        // Halve the gap between the last miss and the first find.
+        while on - off > TRIM_RESOLUTION {
+            let mid = (on + off) * 0.5;
+            if self.on_surface(p + dir * mid, n, d) {
+                on = mid;
+            } else {
+                off = mid;
+            }
+        }
+        Some(on)
+    }
+
+    /// on_surface reports whether a short ray across the plane at q meets it.
+    fn on_surface(&mut self, q: Vector, n: Vector, d: f64) -> bool {
+        let lift = n * self.probe_lift;
+        self.traces += 1;
+        let Some(hit) = (self.ray)(q + lift, q - lift) else {
+            return false;
+        };
+        let m = (self.normalize_normal)(hit.normal);
+        coplanar(n, d, m, hit.position.dot(m))
     }
 
     /// any_holds_hit reports whether any currently held surface already covers
@@ -476,7 +780,7 @@ impl SurfaceTracker {
         let mut bad = 0.0;
         let mut step = self.probe_first;
         while step <= self.max_half && bad == 0.0 {
-            if self.probe_on(point, n, d, dir, step) {
+            if self.on_surface(point + dir * step, n, d) {
                 good = step;
             } else {
                 bad = step;
@@ -493,7 +797,7 @@ impl SurfaceTracker {
         let tol = self.probe_resolution.max(good * 0.125);
         while bad - good > tol {
             let mid = (good + bad) * 0.5;
-            if self.probe_on(point, n, d, dir, mid) {
+            if self.on_surface(point + dir * mid, n, d) {
                 good = mid;
             } else {
                 bad = mid;
@@ -502,27 +806,20 @@ impl SurfaceTracker {
         good
     }
 
-    /// probe_on tests whether the plane continues at distance s along dir.
-    fn probe_on(&mut self, point: Vector, n: Vector, d: f64, dir: Vector, s: f64) -> bool {
-        let q = point + dir * s;
-        let lift = n * self.probe_lift;
+    /// cast traces one ray and records its geometry and any hit with distance
+    /// from from.
+    fn cast(&mut self, from: Vector, dir: Vector, length: f64) -> Cast {
         self.traces += 1;
-        let Some(hit) = (self.ray)(q + lift, q - lift) else {
-            return false;
-        };
-        let m = (self.normalize_normal)(hit.normal);
-        coplanar(n, d, m, hit.position.dot(m))
-    }
-
-    /// cast traces one ray and records any hit with its distance from from.
-    fn cast(&mut self, hits: &mut Vec<Hit>, from: Vector, dir: Vector, length: f64) {
-        self.traces += 1;
-        if let Some(hit) = (self.ray)(from, from + dir * length) {
-            hits.push(Hit {
-                position: hit.position,
-                normal: hit.normal,
-                distance: hit.position.distance(from),
-            });
+        let hit = (self.ray)(from, from + dir * length).map(|hit| Hit {
+            position: hit.position,
+            normal: hit.normal,
+            distance: hit.position.distance(from),
+        });
+        Cast {
+            from,
+            dir,
+            length,
+            hit,
         }
     }
 }

@@ -436,7 +436,9 @@ change the reach. In Rust, `ground(point, Ground::default())` returns an
 
 If you need to know why a trace failed, use `trace(options)`. A `hit` tells
 you where the line first struck something. Only a `miss` means the line was
-clear all the way to the end.
+clear all the way to the end. In Rust, `trace(&options)` returns
+`Option<TraceResult>`, an enum with `Hit(TraceHit)`, `Miss(TraceMiss)` and
+`Unavailable(TraceUnavailable)` variants, and `None` only for invalid options.
 
 First check that you got a result. Invalid options are the only reason
 `trace` returns `undefined`. Then check for `'hit' in result` before using

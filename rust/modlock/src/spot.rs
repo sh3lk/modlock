@@ -15,8 +15,8 @@
 use std::collections::HashMap;
 
 use crate::generated::{
-    create_model, log_line, trace, Angles, ModelOptions, MovementSample, TraceOptions, Vector,
-    WorldObject,
+    create_model, log_line, trace, Angles, ModelOptions, MovementSample, TraceOptions, TraceResult,
+    Vector, WorldObject,
 };
 use crate::wire::{self, Error, Reader};
 
@@ -339,13 +339,17 @@ impl LoadedSpot {
                 continue;
             }
             let feet = sample.position;
-            let hit = trace(&TraceOptions {
+            // An unavailable trace bounces no one; the host logs why.
+            let hit = match trace(&TraceOptions {
                 start: Vector::new(feet.x, feet.y, feet.z + FEET_PROBE),
                 end: Vector::new(feet.x, feet.y, feet.z - FEET_PROBE),
                 exclude: Some(TRIGGERS),
                 ignore: vec![sample.pawn],
                 ..TraceOptions::default()
-            });
+            }) {
+                Some(TraceResult::Hit(hit)) => Some(hit),
+                _ => None,
+            };
             let stood = hit.and_then(|hit| self.at(hit.entity));
             let bounce = stood.map_or(0.0, |placed| placed.object.bounce);
             if bounce > 0.0 {

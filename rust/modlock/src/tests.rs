@@ -2225,10 +2225,11 @@ fn tasks_pace_against_the_frame_budget() {
         send(make, &events, "Frame", &frame);
     }
     assert_eq!(*counts.borrow(), [3, 3]);
-    for handle in handles {
+    for handle in &handles {
         handle.cancel();
     }
     send(make, &events, "Frame", &at(5.0));
+    assert!(handles.iter().all(Task::finished));
 
     // A cancelled task runs no further step and unwinds via Drop.
     struct Guard(Rc<Cell<bool>>);
@@ -3138,4 +3139,118 @@ fn frame_phase_telemetry_starts_at_zero() {
     })
     .join()
     .unwrap();
+}
+
+/// Zipline without optional arguments omits facing, near, and extra_intro, and
+/// encodes them when passed.
+#[test]
+fn zipline_encodes_optional_facing_near_and_extra_intro() {
+    let calls = answer(|_| Ok(Vec::new()));
+
+    // Without the optional arguments the request holds only player and lane.
+    assert!(Player::of(3).zipline(Lane::Yellow, None, None, None));
+    let (method, encoded) = last(&calls);
+    assert_eq!(method, "Zipline");
+    let raw = hex(&encoded);
+    let mut r = wire::Reader::new(&raw);
+    let (mut player, mut lane, mut facing, mut near, mut extra_intro) =
+        (None, None, None, None, None);
+    while let Some((number, kind)) = r.field().unwrap() {
+        match number {
+            1 => player = Some(r.int32(kind).unwrap()),
+            2 => lane = Some(Lane::from_i32(r.int32(kind).unwrap())),
+            3 => facing = Some(Angles::decode(r.bytes(kind).unwrap()).unwrap()),
+            4 => near = Some(Vector::decode(r.bytes(kind).unwrap()).unwrap()),
+            5 => extra_intro = Some(r.float(kind).unwrap()),
+            _ => panic!("unexpected ZiplineRequest field {number}"),
+        }
+    }
+    assert_eq!(player, Some(3));
+    assert_eq!(lane, Some(Lane::Yellow));
+    assert_eq!(facing, None);
+    assert_eq!(near, None);
+    assert_eq!(extra_intro, None);
+
+    // Passing facing, near, and extra_intro encodes every optional field.
+    let want_facing = Angles {
+        pitch: 0.0,
+        yaw: 90.0,
+        roll: 0.0,
+    };
+    let want_near = Vector::new(1.0, 2.0, 3.0);
+    assert!(Player::of(3).zipline(Lane::Blue, Some(&want_facing), Some(&want_near), Some(0.5),));
+    let (_, encoded) = last(&calls);
+    let raw = hex(&encoded);
+    let mut r = wire::Reader::new(&raw);
+    let (mut player, mut lane, mut facing, mut near, mut extra_intro) =
+        (None, None, None, None, None);
+    while let Some((number, kind)) = r.field().unwrap() {
+        match number {
+            1 => player = Some(r.int32(kind).unwrap()),
+            2 => lane = Some(Lane::from_i32(r.int32(kind).unwrap())),
+            3 => facing = Some(Angles::decode(r.bytes(kind).unwrap()).unwrap()),
+            4 => near = Some(Vector::decode(r.bytes(kind).unwrap()).unwrap()),
+            5 => extra_intro = Some(r.float(kind).unwrap()),
+            _ => panic!("unexpected ZiplineRequest field {number}"),
+        }
+    }
+    assert_eq!(player, Some(3));
+    assert_eq!(lane, Some(Lane::Blue));
+    assert_eq!(facing, Some(want_facing));
+    assert_eq!(near, Some(want_near));
+    assert_eq!(extra_intro, Some(0.5));
+}
+
+/// A trace the host cannot run comes back as Unavailable rather than Miss, and
+/// only invalid options fail the call.
+#[test]
+fn trace_distinguishes_hit_miss_unavailable_and_error() {
+    let next: Rc<RefCell<Result<Vec<u8>, String>>> = Rc::new(RefCell::new(Ok(Vec::new())));
+    let reply_cell = next.clone();
+    fake::answer(move |_, _| reply_cell.borrow().clone());
+    let set_result = |result: TraceResult| {
+        let mut out = Vec::new();
+        result.encode(&mut out);
+        *next.borrow_mut() = Ok(out);
+    };
+    let line = TraceOptions {
+        start: Vector::new(0.0, 0.0, 64.0),
+        end: Vector::new(0.0, 0.0, -64.0),
+        ..Default::default()
+    };
+
+    // Hit, Miss, and Unavailable each come back as their own variant.
+    let want_hit = TraceHit {
+        position: Vector::default(),
+        normal: Vector::new(0.0, 0.0, 1.0),
+        start_solid: false,
+        entity: 7,
+    };
+    set_result(TraceResult::Hit(want_hit.clone()));
+    assert_eq!(trace(&line), Some(TraceResult::Hit(want_hit)));
+
+    set_result(TraceResult::Miss(TraceMiss {}));
+    let miss = trace(&line);
+    assert_eq!(miss, Some(TraceResult::Miss(TraceMiss {})));
+
+    let want_unavail = TraceUnavailable {
+        reason: "collision not ready".to_owned(),
+    };
+    set_result(TraceResult::Unavailable(want_unavail.clone()));
+    let unavailable = trace(&line);
+    assert_eq!(unavailable, Some(TraceResult::Unavailable(want_unavail)));
+    assert_ne!(unavailable, miss);
+
+    // ground finds no floor without a hit, whichever way the trace ended.
+    assert_eq!(ground(Vector::default(), Ground::default()), None);
+
+    // Only invalid options fail the call.
+    *next.borrow_mut() = Err("a trace ignores at most two entities".to_owned());
+    assert_eq!(
+        trace(&TraceOptions {
+            ignore: vec![1, 2, 3],
+            ..line
+        }),
+        None
+    );
 }

@@ -29,7 +29,7 @@ use std::rc::Rc;
 use crate::bits::Buttons;
 use crate::generated::{
     create_model, trace, Align, Angles, Flow, ModelOptions, MovementSample, Style, TraceOptions,
-    Vector, WorldObject,
+    TraceResult, Vector, WorldObject,
 };
 use crate::runtime::{after, players};
 use crate::spot::{LoadedSpot, Spot, SpotObject, TRIGGERS};
@@ -372,15 +372,19 @@ impl<M: 'static> Dropper<M> {
             return;
         };
 
-        // Trace along the hero's view to the reach distance.
+        // Trace along the hero's view to the reach distance. An unavailable
+        // trace leaves the builder without an aim; the host logs why.
         let eye = pawn.eye_position;
-        let hit = trace(&TraceOptions {
+        let hit = match trace(&TraceOptions {
             start: eye,
             end: eye + pawn.eye_angles.forward() * REACH,
             exclude: Some(TRIGGERS),
             ignore: vec![pawn.entity],
             ..TraceOptions::default()
-        });
+        }) {
+            Some(TraceResult::Hit(hit)) => Some(hit),
+            _ => None,
+        };
 
         // Aim at the hit surface: snapped on a floor, facing out of a wall.
         if let Some(hit) = hit.filter(|hit| !hit.start_solid) {
