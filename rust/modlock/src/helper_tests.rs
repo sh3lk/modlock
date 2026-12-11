@@ -779,6 +779,330 @@ fn surface_tracker_measures_and_caches_local_surfaces() {
     assert!((dist - 50.0).abs() < 1e-4, "dist={dist}");
 }
 
+/// SurfaceTracker cuts held rectangles back from holes and gaps, remembers
+/// air points across later measurements, keeps narrow slots closed, and leaves
+/// whole floors intact when a ray starts inside solid.
+#[test]
+fn surface_tracker_cuts_held_rectangles_around_holes_and_gaps() {
+    use crate::{
+        plane_axes, Surface, SurfaceRay, SurfaceRayHit, SurfaceTracker, SurfaceTrackerOptions,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Copy)]
+    enum Axis {
+        X,
+        Y,
+        Z,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Panel {
+        axis: Axis,
+        at: f64,
+        lo: [f64; 2],
+        hi: [f64; 2],
+    }
+
+    let coord = |v: Vector, axis: Axis| match axis {
+        Axis::X => v.x,
+        Axis::Y => v.y,
+        Axis::Z => v.z,
+    };
+
+    let others = |axis: Axis| match axis {
+        Axis::X => (Axis::Y, Axis::Z),
+        Axis::Y => (Axis::X, Axis::Z),
+        Axis::Z => (Axis::X, Axis::Y),
+    };
+
+    let panel_ray = move |panels: Vec<Panel>| -> SurfaceRay {
+        Box::new(move |from: Vector, to: Vector| -> Option<SurfaceRayHit> {
+            let mut best: Option<(f64, Vector, Vector)> = None;
+            for p in &panels {
+                let f = coord(from, p.axis);
+                let e = coord(to, p.axis);
+                if f == p.at || (f - p.at) * (e - p.at) > 0.0 {
+                    continue;
+                }
+                let t = (p.at - f) / (e - f);
+                let position = from + (to - from) * t;
+                let (i, j) = others(p.axis);
+                let pi = coord(position, i);
+                let pj = coord(position, j);
+                if pi < p.lo[0] || pi > p.hi[0] || pj < p.lo[1] || pj > p.hi[1] {
+                    continue;
+                }
+                if best.is_some_and(|(bt, _, _)| bt <= t) {
+                    continue;
+                }
+                let sign = if f > p.at { 1.0 } else { -1.0 };
+                let normal = match p.axis {
+                    Axis::X => Vector::new(sign, 0.0, 0.0),
+                    Axis::Y => Vector::new(0.0, sign, 0.0),
+                    Axis::Z => Vector::new(0.0, 0.0, sign),
+                };
+                best = Some((t, position, normal));
+            }
+            best.map(|(_, position, normal)| SurfaceRayHit { position, normal })
+        })
+    };
+
+    let touches = |surfaces: &[Surface], pos: Vector, r: f64| -> bool {
+        surfaces.iter().any(|s| {
+            let axes = plane_axes(s.normal);
+            let away = pos - s.centre;
+            let dist = pos.dot(s.normal) - s.distance;
+            let out_a = (away.dot(axes.u).abs() - s.half[0]).max(0.0);
+            let out_b = (away.dot(axes.v).abs() - s.half[1]).max(0.0);
+            (dist * dist + out_a * out_a + out_b * out_b).sqrt() < r
+        })
+    };
+
+    let fly = |tracker: &mut SurfaceTracker,
+               start: Vector,
+               velocity: Vector,
+               frames: usize,
+               r: f64|
+     -> bool {
+        let mut touched = false;
+        let mut pos = start;
+        for _ in 0..frames {
+            tracker.prepare(pos, velocity, r);
+            for k in 1..=16 {
+                let at = pos + velocity * (f64::from(k) / 1024.0);
+                if touches(tracker.surfaces(), at, r) {
+                    touched = true;
+                }
+            }
+            pos += velocity * (1.0 / 64.0);
+        }
+        touched
+    };
+
+    let holed = |x0: f64, y0: f64, x1: f64, y1: f64| -> Vec<Panel> {
+        vec![
+            Panel {
+                axis: Axis::Z,
+                at: 0.0,
+                lo: [-2000.0, -2000.0],
+                hi: [x0, 2000.0],
+            },
+            Panel {
+                axis: Axis::Z,
+                at: 0.0,
+                lo: [x1, -2000.0],
+                hi: [2000.0, 2000.0],
+            },
+            Panel {
+                axis: Axis::Z,
+                at: 0.0,
+                lo: [x0, -2000.0],
+                hi: [x1, y0],
+            },
+            Panel {
+                axis: Axis::Z,
+                at: 0.0,
+                lo: [x0, y1],
+                hi: [x1, 2000.0],
+            },
+        ]
+    };
+
+    let slotted_wall = |width: f64| -> Vec<Panel> {
+        vec![
+            Panel {
+                axis: Axis::X,
+                at: 0.0,
+                lo: [-2000.0, -1000.0],
+                hi: [-width * 0.5, 1000.0],
+            },
+            Panel {
+                axis: Axis::X,
+                at: 0.0,
+                lo: [width * 0.5, -1000.0],
+                hi: [2000.0, 1000.0],
+            },
+        ]
+    };
+
+    let whole_floor = || -> Vec<Panel> {
+        vec![Panel {
+            axis: Axis::Z,
+            at: 0.0,
+            lo: [-4000.0, -4000.0],
+            hi: [4000.0, 4000.0],
+        }]
+    };
+
+    let still = Vector::default();
+
+    // Opens a hole a held floor covered before a body dives through it.
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(panel_ray(holed(300.0, -100.0, 500.0, 100.0))),
+        ..SurfaceTrackerOptions::default()
+    });
+    tracker.prepare(Vector::new(0.0, 0.0, 20.0), still, 8.0);
+    assert!(touches(
+        tracker.surfaces(),
+        Vector::new(400.0, 0.0, 4.0),
+        8.0
+    ));
+    let dive = Vector::new(0.0, 0.0, -600.0);
+    assert!(!fly(
+        &mut tracker,
+        Vector::new(400.0, 0.0, 60.0),
+        dive,
+        12,
+        8.0,
+    ));
+    assert!(touches(
+        tracker.surfaces(),
+        Vector::new(250.0, 0.0, 4.0),
+        8.0
+    ));
+    let edge = tracker
+        .surfaces()
+        .iter()
+        .map(|s| s.centre.x + s.half[0])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(edge <= 300.0 && edge > 298.0, "edge={edge}");
+
+    // Keeps a hole open when the floor beyond it is measured again.
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(panel_ray(holed(300.0, -100.0, 500.0, 100.0))),
+        ..SurfaceTrackerOptions::default()
+    });
+    tracker.prepare(Vector::new(0.0, 0.0, 20.0), still, 8.0);
+    fly(
+        &mut tracker,
+        Vector::new(400.0, 0.0, 60.0),
+        Vector::new(0.0, 0.0, -600.0),
+        2,
+        8.0,
+    );
+    fly(&mut tracker, Vector::new(700.0, 0.0, 20.0), still, 2, 8.0);
+    let back = Vector::new(100.0, 0.0, -600.0);
+    assert!(!fly(
+        &mut tracker,
+        Vector::new(350.0, 0.0, 40.0),
+        back,
+        10,
+        8.0,
+    ));
+
+    // Opens a slot in a wall wider than the body.
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(panel_ray(slotted_wall(40.0))),
+        ..SurfaceTrackerOptions::default()
+    });
+    tracker.prepare(Vector::new(-30.0, -200.0, 0.0), still, 8.0);
+    assert!(touches(
+        tracker.surfaces(),
+        Vector::new(-4.0, 0.0, 0.0),
+        8.0
+    ));
+    let through = Vector::new(400.0, 0.0, 0.0);
+    assert!(!fly(
+        &mut tracker,
+        Vector::new(-100.0, 0.0, 0.0),
+        through,
+        32,
+        8.0,
+    ));
+
+    // Keeps a slot narrower than the body closed to it.
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(panel_ray(slotted_wall(12.0))),
+        ..SurfaceTrackerOptions::default()
+    });
+    tracker.prepare(Vector::new(-30.0, -200.0, 0.0), still, 8.0);
+    assert!(fly(
+        &mut tracker,
+        Vector::new(-100.0, 0.0, 0.0),
+        through,
+        32,
+        8.0,
+    ));
+
+    // Opens holes the body fits wherever the floor was first measured.
+    let mut seed: u64 = 12345;
+    let mut rnd = || -> f64 {
+        seed = (seed.wrapping_mul(1_103_515_245).wrapping_add(12345)) & 0x7fff_ffff;
+        (seed as f64) / (0x7fff_ffffu64 as f64)
+    };
+    let r = 8.0;
+    for _ in 0..300 {
+        let w = 2.0 * r + 2.0 + rnd() * 300.0;
+        let h = 2.0 * r + 2.0 + rnd() * 300.0;
+        let x0 = -500.0 + rnd() * 1000.0;
+        let y0 = -500.0 + rnd() * 1000.0;
+        let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+            ray: Some(panel_ray(holed(x0, y0, x0 + w, y0 + h))),
+            ..SurfaceTrackerOptions::default()
+        });
+        let (mx, my) = loop {
+            let mx = -1500.0 + rnd() * 3000.0;
+            let my = -1500.0 + rnd() * 3000.0;
+            if !(mx > x0 - 20.0 && mx < x0 + w + 20.0 && my > y0 - 20.0 && my < y0 + h + 20.0) {
+                break (mx, my);
+            }
+        };
+        tracker.prepare(Vector::new(mx, my, 20.0), still, r);
+
+        let cx = x0 + r + 1.0 + rnd() * (w - 2.0 * r - 2.0);
+        let cy = y0 + r + 1.0 + rnd() * (h - 2.0 * r - 2.0);
+        let speed = 200.0 + rnd() * 1200.0;
+        let top = 40.0 + rnd() * 300.0;
+        let frames = (((top + 3.0 * r) / speed) * 64.0).ceil() as usize;
+        let dive = Vector::new(0.0, 0.0, -speed);
+        assert!(!fly(
+            &mut tracker,
+            Vector::new(cx, cy, top),
+            dive,
+            frames,
+            r,
+        ));
+    }
+
+    // Never cuts a whole floor that a body skims.
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(panel_ray(whole_floor())),
+        ..SurfaceTrackerOptions::default()
+    });
+    let mut pos = Vector::new(-1000.0, 0.0, 30.0);
+    let velocity = Vector::new(700.0, 150.0, -20.0);
+    for _ in 0..96 {
+        tracker.prepare(pos, velocity, 8.0);
+        pos += velocity * (1.0 / 64.0);
+        let below = Vector::new(pos.x, pos.y, 4.0);
+        assert!(touches(tracker.surfaces(), below, 8.0));
+    }
+
+    // Keeps a rectangle when a ray misses because it starts in solid.
+    let stuck = Rc::new(Cell::new(false));
+    let stuck_flag = stuck.clone();
+    let mut inner = panel_ray(whole_floor());
+    let ray: SurfaceRay = Box::new(move |from, to| {
+        if stuck_flag.get() && to.distance(from) > 20.0 {
+            None
+        } else {
+            inner(from, to)
+        }
+    });
+    let mut tracker = SurfaceTracker::new(SurfaceTrackerOptions {
+        ray: Some(ray),
+        ..SurfaceTrackerOptions::default()
+    });
+    tracker.prepare(Vector::new(0.0, 0.0, 20.0), still, 8.0);
+    let held = tracker.surfaces().to_vec();
+    stuck.set(true);
+    let down = Vector::new(0.0, 0.0, -300.0);
+    assert!(!tracker.prepare(Vector::new(0.0, 0.0, 20.0), down, 8.0));
+    assert_eq!(tracker.surfaces(), held.as_slice());
+}
+
 /// A mode's Cast makes a member for each human who finished joining, ends it
 /// when they leave, and seats each on the hero and team it wants.
 #[test]
@@ -885,6 +1209,49 @@ fn a_cast_keeps_a_modes_members() {
     assert_eq!(*left.borrow(), ["Player 1!", "Player 2"]);
     assert!(cast.members().eq(["Player 1"]));
     assert!(!cast.is_empty());
+
+    // Any hero without an existing hero picks deterministically from slot and
+    // game clock, matching the TypeScript library.
+    let named = Rc::new(RefCell::new(Vec::new()));
+    let picked = named.clone();
+    crate::host::fake::answer(move |method, data| {
+        let mut out = Vec::new();
+        match method {
+            "Pawn" => {
+                let pawn = Pawn {
+                    hero: 0,
+                    team: 3,
+                    health: 0,
+                    ..Pawn::default()
+                };
+                wire::message(&mut out, 1, &pawn);
+            }
+            "SelectHero" => {
+                let mut r = wire::Reader::new(data);
+                while let Some((number, kind)) = r.field().unwrap() {
+                    if number == 2 {
+                        picked.borrow_mut().push(r.string(kind).unwrap());
+                    } else {
+                        r.skip(kind).unwrap();
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(out)
+    });
+    let any_want = Want {
+        hero: Some(HeroPick::Any),
+        ..Want::default()
+    };
+    // Losing the hero starts the 3-second change window; once it passes at
+    // t = 20, Cast picks hero_ratking deterministically from slot 1 and clock.
+    frame(&mut cast, 17.0, any_want.clone());
+    assert!(named.borrow().is_empty());
+    frame(&mut cast, 19.9, any_want.clone());
+    assert!(named.borrow().is_empty());
+    frame(&mut cast, 20.0, any_want);
+    assert_eq!(*named.borrow(), ["hero_ratking"]);
 }
 
 /// request reads the entity and the texts of a call's request: field 1 as a

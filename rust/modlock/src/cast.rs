@@ -2,9 +2,7 @@
 //! mode keeps a Cast of its own members; the library seats players with one
 //! too, for Player::seat and set_respawn_delay.
 
-use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::hash::BuildHasher;
 
 use crate::generated::{log_line, server_command, Connection, Pawn, SelectHero};
 use crate::heroes::{hero_named, HEROES};
@@ -156,9 +154,6 @@ pub struct Cast<T> {
     /// reports is the count of player lists the game had reported when Cast
     /// last settled one.
     reports: u64,
-    /// random numbers the heroes Cast picks.
-    random: RandomState,
-    picks: u64,
 }
 
 impl<T> Cast<T> {
@@ -170,8 +165,6 @@ impl<T> Cast<T> {
             seats: Vec::new(),
             kicked: HashMap::new(),
             reports: 0,
-            random: RandomState::new(),
-            picks: 0,
         }
     }
 
@@ -347,7 +340,7 @@ impl<T> Cast<T> {
         match hero {
             Some(hero) if !seated(seat, &want, &hero) => {
                 seat.asked_at = now;
-                self.seat(at, &want, hero);
+                self.seat(at, &want, hero, now);
             }
             _ => {
                 let waited = want
@@ -362,15 +355,15 @@ impl<T> Cast<T> {
     }
 
     /// seat asks the game to put the member at index at on hero and their
-    /// team. A refused ask is asked again on a later frame.
-    fn seat(&mut self, at: usize, want: &Want, hero: HeroPick) {
-        // Any hero keeps the one the member has, or else takes a random one.
+    /// team at game clock now. A refused ask is asked again on a later frame.
+    fn seat(&mut self, at: usize, want: &Want, hero: HeroPick, now: f64) {
+        // Any hero keeps the one the member has, or else picks one from the
+        // member's slot and the clock.
         let (had, _) = self.seats[at].shown();
         let hero = match hero {
             HeroPick::Any if had != 0 => SelectHero::HeroId(had),
             HeroPick::Any => {
-                self.picks += 1;
-                let pick = self.random.hash_one(self.picks) as usize % HEROES.len();
+                let pick = any_hero(self.seats[at].player().slot(), now, HEROES.len());
                 SelectHero::HeroName(HEROES[pick].name.to_owned())
             }
             HeroPick::Named(name) => SelectHero::HeroName(name),
@@ -440,4 +433,16 @@ fn seated<T>(seat: &Seat<T>, want: &Want, hero: &HeroPick) -> bool {
         HeroPick::Id(id) => shown == *id,
         HeroPick::Named(name) => hero_named(name).is_none_or(|known| shown == known.id),
     }
+}
+
+/// any_hero returns an index below count for a member in slot who takes any
+/// hero at game clock now. It mixes the slot and the clock's milliseconds so
+/// every build of a mod picks the same hero.
+fn any_hero(slot: i32, now: f64, count: usize) -> usize {
+    let slot = slot.wrapping_add(1) as u32;
+    let millis = ((now * 1000.0).floor() as i64) as u32;
+    let mut h = slot.wrapping_mul(0x9e37_79b1) ^ millis.wrapping_mul(0x85eb_ca6b);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    (h as usize) % count
 }

@@ -425,7 +425,9 @@ it first hit something, `{ miss }` means it reached its end, and
 `{ unavailable }` holds the `reason` the host could not trace, such as before
 world collision is ready. Test `'hit' in result`, so that a trace the host
 could not run never reads as open space. `trace` returns `undefined` only for
-invalid options.
+invalid options. In Rust, `trace(&options)` returns `Option<TraceResult>`, an
+enum with `Hit(TraceHit)`, `Miss(TraceMiss)` and `Unavailable(TraceUnavailable)`
+variants, and `None` only for invalid options.
 
 ## Stand a race gate
 

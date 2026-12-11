@@ -7,7 +7,7 @@
 //! ```
 
 use crate::bits::Layers;
-use crate::generated::{trace, TraceOptions, Vector};
+use crate::generated::{trace, TraceOptions, TraceResult, Vector};
 
 /// Ground shapes the trace ground runs; its default suits a map's floor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +35,7 @@ impl Default for Ground {
 /// returns None when no floor answers in reach, when the trace starts inside
 /// a wall, and before the world's collision is ready.
 pub fn ground(point: Vector, options: Ground) -> Option<Vector> {
-    let hit = trace(&TraceOptions {
+    let Some(TraceResult::Hit(hit)) = trace(&TraceOptions {
         start: Vector {
             z: point.z + options.above,
             ..point
@@ -46,6 +46,8 @@ pub fn ground(point: Vector, options: Ground) -> Option<Vector> {
         },
         layers: Some(options.layers),
         ..TraceOptions::default()
-    })?;
+    }) else {
+        return None;
+    };
     (!hit.start_solid).then_some(hit.position)
 }
