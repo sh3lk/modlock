@@ -2751,6 +2751,44 @@ impl Message for TraceOptions {
     }
 }
 
+/// TraceResult is how a trace ended: a hit, a miss, or no trace at all,
+/// which a mod must not read as a miss.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TraceResult {
+    /// Hit is where the line first hit something.
+    Hit(TraceHit),
+    /// Miss is a line that reached its end without hitting anything.
+    Miss(TraceMiss),
+    /// Unavailable is a host that could not trace the line.
+    Unavailable(TraceUnavailable),
+}
+
+impl TraceResult {
+    /// encode appends the TraceResult to out.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Hit(v) => wire::message(out, 1, v),
+            Self::Miss(v) => wire::message(out, 2, v),
+            Self::Unavailable(v) => wire::message(out, 3, v),
+        }
+    }
+
+    /// decode returns the TraceResult in data, or None when data holds no case.
+    pub fn decode(data: &[u8]) -> Result<Option<Self>, wire::Error> {
+        let mut value = None;
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => value = Some(Self::Hit(TraceHit::decode(r.bytes(kind)?)?)),
+                2 => value = Some(Self::Miss(TraceMiss::decode(r.bytes(kind)?)?)),
+                3 => value = Some(Self::Unavailable(TraceUnavailable::decode(r.bytes(kind)?)?)),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(value)
+    }
+}
+
 /// TraceHit is where a traced line first hit something.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TraceHit {
@@ -2789,6 +2827,46 @@ impl Message for TraceHit {
                 2 => message.normal = Vector::decode(r.bytes(kind)?)?,
                 3 => message.start_solid = r.bool(kind)?,
                 4 => message.entity = r.uint32(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// TraceMiss is a traced line that hit nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TraceMiss {}
+
+impl Message for TraceMiss {
+    fn encode(&self, _out: &mut Vec<u8>) {}
+
+    fn decode(_data: &[u8]) -> Result<Self, wire::Error> {
+        Ok(Self::default())
+    }
+}
+
+/// TraceUnavailable is a trace the host could not run, such as before the
+/// world's collision is ready.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TraceUnavailable {
+    /// reason says why the host could not trace, for a log line.
+    pub reason: String,
+}
+
+impl Message for TraceUnavailable {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.reason.is_empty() {
+            wire::string(out, 1, &self.reason);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.reason = r.string(kind)?,
                 _ => r.skip(kind)?,
             }
         }
@@ -11225,18 +11303,28 @@ impl Player {
         })
     }
 
-    /// zipline puts the player's hero on a lane's zipline near the hero, riding
-    /// it as from the zipline key, with the zipline's intro. It never picks
-    /// another lane: it fails when the lane has no zipline the hero's team rides
-    /// on this map, or the hero has no zipline ability. For Street Brawl's fast
+    /// zipline puts the player's hero on a lane's zipline near the hero, or near
+    /// a chosen point, riding it as from the zipline key, with the zipline's
+    /// intro. A facing picks the way the hero rides. It never picks another
+    /// lane: it fails when the lane has no zipline the hero's team rides on
+    /// this map, or the hero has no zipline ability. For Street Brawl's fast
     /// ride, give the hero modifier_street_brawl_round_start_zipline_boost too.
-    pub fn zipline(self, lane: Lane) -> bool {
+    pub fn zipline(self, lane: Lane, facing: Option<&Angles>, near: Option<&Vector>, extra_intro: Option<f32>) -> bool {
         host::send("Zipline", |out| {
             if self.slot() != 0 {
                 wire::int32(out, 1, self.slot());
             }
             if lane as i32 != 0 {
                 wire::int32(out, 2, lane as i32);
+            }
+            if let Some(v) = facing {
+                wire::message(out, 3, v);
+            }
+            if let Some(v) = near {
+                wire::message(out, 4, v);
+            }
+            if let Some(v) = extra_intro {
+                wire::float(out, 5, v);
             }
         })
     }
@@ -12942,24 +13030,16 @@ pub fn kill_entity(options: &KillOptions) -> bool {
     })
 }
 
-/// trace returns where a line first hits something, or nothing when it hits
-/// nothing or the world's collision is not ready.
-pub fn trace(options: &TraceOptions) -> Option<TraceHit> {
+/// trace returns where a line first hits something, a miss when it hits
+/// nothing, or unavailable when the host cannot trace, such as before the
+/// world's collision is ready. The call fails only on invalid options.
+pub fn trace(options: &TraceOptions) -> Option<TraceResult> {
     host::read(
         "Trace",
         |out| {
             options.encode(out);
         },
-        |r| {
-            let mut result: Option<TraceHit> = None;
-            while let Some((number, kind)) = r.field()? {
-                match number {
-                    1 => result = Some(TraceHit::decode(r.bytes(kind)?)?),
-                    _ => r.skip(kind)?,
-                }
-            }
-            Ok(result)
-        },
+        |r| TraceResult::decode(r.rest()),
     ).flatten()
 }
 
@@ -13823,7 +13903,10 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "HitOptions" => HitOptions::decode(data).map(|m| m.encode(&mut out)),
         "KillOptions" => KillOptions::decode(data).map(|m| m.encode(&mut out)),
         "TraceOptions" => TraceOptions::decode(data).map(|m| m.encode(&mut out)),
+        "TraceResult" => TraceResult::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
         "TraceHit" => TraceHit::decode(data).map(|m| m.encode(&mut out)),
+        "TraceMiss" => TraceMiss::decode(data).map(|m| m.encode(&mut out)),
+        "TraceUnavailable" => TraceUnavailable::decode(data).map(|m| m.encode(&mut out)),
         "ModifierFiredEvent" => ModifierFiredEvent::decode(data).map(|m| m.encode(&mut out)),
         "HealEvent" => HealEvent::decode(data).map(|m| m.encode(&mut out)),
         "LevelEvent" => LevelEvent::decode(data).map(|m| m.encode(&mut out)),

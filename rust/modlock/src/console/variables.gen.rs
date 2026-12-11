@@ -1996,6 +1996,11 @@ pub const fn citadel_check_walk_on_skyclip() -> Variable<bool> {
     Variable::new("citadel_check_walk_on_skyclip")
 }
 
+/// Is the Christmas broker enabled?
+pub const fn citadel_christmas_broker_enabled() -> Variable<bool> {
+    Variable::new("citadel_christmas_broker_enabled")
+}
+
 /// How long is the cinematic intro applied to npcs (shrine/patron).
 pub const fn citadel_cinematic_intro_duration_npc() -> Variable<f32> {
     Variable::new("citadel_cinematic_intro_duration_npc")
@@ -2082,30 +2087,6 @@ pub const fn citadel_corrupted_item_bonus_variance_better() -> Variable<f32> {
 /// values each match.
 pub const fn citadel_corrupted_item_bonus_variance_worse() -> Variable<f32> {
     Variable::new("citadel_corrupted_item_bonus_variance_worse")
-}
-
-pub const fn citadel_corrupted_item_shop_enabled() -> Variable<bool> {
-    Variable::new("citadel_corrupted_item_shop_enabled")
-}
-
-pub const fn citadel_corrupted_item_shop_num_items() -> Variable<i32> {
-    Variable::new("citadel_corrupted_item_shop_num_items")
-}
-
-/// Seconds between each additional corrupted item allowance after the shop
-/// opens. 0 disables restocking.
-pub const fn citadel_corrupted_item_shop_restock_interval() -> Variable<i32> {
-    Variable::new("citadel_corrupted_item_shop_restock_interval")
-}
-
-pub const fn citadel_corrupted_item_shop_spawn_time_base() -> Variable<i32> {
-    Variable::new("citadel_corrupted_item_shop_spawn_time_base")
-}
-
-/// Each corrupted shop opening and restock lands a random number of seconds
-/// within +/- this of its scheduled time.
-pub const fn citadel_corrupted_item_shop_spawn_time_variance() -> Variable<f32> {
-    Variable::new("citadel_corrupted_item_shop_spawn_time_variance")
 }
 
 /// Apply the per-match corrupted item bonus and penalty variance in the sandbox
@@ -2746,14 +2727,9 @@ pub const fn citadel_hideout_ball_debug() -> Variable<i32> {
     Variable::new("citadel_hideout_ball_debug")
 }
 
-/// WIP Show juggle count on ball.
-pub const fn citadel_hideout_ball_show_juggle_count() -> Variable<i32> {
-    Variable::new("citadel_hideout_ball_show_juggle_count")
-}
-
-/// WIP Show fx when hitting apex/landing on floor.
-pub const fn citadel_hideout_ball_show_juggle_fx() -> Variable<i32> {
-    Variable::new("citadel_hideout_ball_show_juggle_fx")
+/// Juggle minigame: counts, popups, telegraph spin, shatter and VO.
+pub const fn citadel_hideout_ball_juggle_minigame() -> Variable<i32> {
+    Variable::new("citadel_hideout_ball_juggle_minigame")
 }
 
 pub const fn citadel_hideout_button_interact_distance() -> Variable<f32> {
@@ -4144,6 +4120,11 @@ pub const fn citadel_sat_volume_desat_amount() -> Variable<f32> {
     Variable::new("citadel_sat_volume_desat_amount")
 }
 
+/// If enabled, seasonal snow covers the map and falls. See also r_citadel_snow.
+pub const fn citadel_seasonal_snow() -> Variable<bool> {
+    Variable::new("citadel_seasonal_snow")
+}
+
 /// If enabled, the Thanksgiving parade floats spawn when the match starts.
 pub const fn citadel_seasonal_thanksgiving() -> Variable<bool> {
     Variable::new("citadel_seasonal_thanksgiving")
@@ -4305,6 +4286,12 @@ pub const fn citadel_slide_one_button_falling_max_lookahead_distance() -> Variab
 /// drag.
 pub const fn citadel_slow_air_drag_penalty_scale() -> Variable<f32> {
     Variable::new("citadel_slow_air_drag_penalty_scale")
+}
+
+/// Override material string/surface property when seasonal snow is on for
+/// footsteps on open-sky ground.
+pub const fn citadel_snow_footstep_material_enable() -> Variable<bool> {
+    Variable::new("citadel_snow_footstep_material_enable")
 }
 
 /// Change the snowball level.
@@ -5309,6 +5296,12 @@ pub const fn citadel_zipline_ping_targeting_angle() -> Variable<f32> {
 /// 0 = no, 1 = yes, 2 = preview effect.
 pub const fn citadel_zipline_show_enemy_boosting() -> Variable<i32> {
     Variable::new("citadel_zipline_show_enemy_boosting")
+}
+
+/// Separation distance between teammates that are warped to the same zipline
+/// (ex: round start).
+pub const fn citadel_zipline_start_spacing() -> Variable<f32> {
+    Variable::new("citadel_zipline_start_spacing")
 }
 
 pub const fn citadel_zipline_targeting_dot() -> Variable<f32> {
@@ -6690,6 +6683,14 @@ pub const fn func_rotator_debug() -> Variable<bool> {
     Variable::new("func_rotator_debug")
 }
 
+pub const fn func_rotator_imgui_graph_seconds() -> Variable<f32> {
+    Variable::new("func_rotator_imgui_graph_seconds")
+}
+
+pub const fn func_rotator_imgui_log_count() -> Variable<i32> {
+    Variable::new("func_rotator_imgui_log_count")
+}
+
 pub const fn func_rotator_run_parallel() -> Variable<bool> {
     Variable::new("func_rotator_run_parallel")
 }
@@ -7417,6 +7418,12 @@ pub const fn lb_enable_stationary_lights() -> Variable<bool> {
 /// SceneSystem/LightBinner/Enable Sunlight.
 pub const fn lb_enable_sunlight() -> Variable<bool> {
     Variable::new("lb_enable_sunlight")
+}
+
+/// Bind the baked environment map array. Turn off for games whose shaders don't
+/// use it.
+pub const fn lb_envmap_baked_texture_array() -> Variable<bool> {
+    Variable::new("lb_envmap_baked_texture_array")
 }
 
 /// For envmaps in low quality shader mode, how much of the fade region to scale
@@ -9612,8 +9619,8 @@ pub const fn path_closest_point_debug() -> Variable<bool> {
     Variable::new("path_closest_point_debug")
 }
 
-pub const fn path_mover_enable_high_resolution_debug_rendering() -> Variable<bool> {
-    Variable::new("path_mover_enable_high_resolution_debug_rendering")
+pub const fn path_enable_high_resolution_debug_rendering() -> Variable<bool> {
+    Variable::new("path_enable_high_resolution_debug_rendering")
 }
 
 pub const fn path_mover_entity_spawner_debug() -> Variable<bool> {
@@ -13126,6 +13133,26 @@ pub const fn sv_matchmaking_enabled() -> Variable<bool> {
     Variable::new("sv_matchmaking_enabled")
 }
 
+/// S2NetMsgSize: a fraction of matches that report every message type,
+/// regardless of size (to understand if we need to lower size limits on some
+/// types).
+pub const fn sv_matchperfstats_netmsgsize_sample_rate() -> Variable<f32> {
+    Variable::new("sv_matchperfstats_netmsgsize_sample_rate")
+}
+
+/// S2NetMsgSize: report a client-\>server message when its size reaches at
+/// least this fraction of its declared limit (to understand which messages are
+/// approaching or beyond their configured limit).
+pub const fn sv_matchperfstats_netmsgsize_threshold() -> Variable<f32> {
+    Variable::new("sv_matchperfstats_netmsgsize_threshold")
+}
+
+/// S2NetMsgSize: report a client-\>server message type that has no declared
+/// limit when its largest message reaches this many bytes.
+pub const fn sv_matchperfstats_netmsgsize_unlimited_min_bytes() -> Variable<i32> {
+    Variable::new("sv_matchperfstats_netmsgsize_unlimited_min_bytes")
+}
+
 /// Set to false to disable sending match perf stats to steam.
 pub const fn sv_matchperfstats_send_to_steam() -> Variable<bool> {
     Variable::new("sv_matchperfstats_send_to_steam")
@@ -13412,11 +13439,6 @@ pub const fn sv_play_stats_AbilityActivenessValue_enabled() -> Variable<bool> {
     Variable::new("sv_play_stats_AbilityActivenessValue_enabled")
 }
 
-/// Enable / Disable Play Stat CitadelHitMismatch.
-pub const fn sv_play_stats_CitadelHitMismatch_enabled() -> Variable<bool> {
-    Variable::new("sv_play_stats_CitadelHitMismatch_enabled")
-}
-
 /// Enable / Disable Play Stat CitadelLaneMatchup.
 pub const fn sv_play_stats_CitadelLaneMatchup_enabled() -> Variable<bool> {
     Variable::new("sv_play_stats_CitadelLaneMatchup_enabled")
@@ -13465,6 +13487,11 @@ pub const fn sv_play_stats_ModifierCacheValue_enabled() -> Variable<bool> {
 /// Enable / Disable Play Stat S2MatchPerf.
 pub const fn sv_play_stats_S2MatchPerf_enabled() -> Variable<bool> {
     Variable::new("sv_play_stats_S2MatchPerf_enabled")
+}
+
+/// Enable / Disable Play Stat S2NetMsgSize.
+pub const fn sv_play_stats_S2NetMsgSize_enabled() -> Variable<bool> {
+    Variable::new("sv_play_stats_S2NetMsgSize_enabled")
 }
 
 /// Enable / Disable Play Stat StatCacheSummary.

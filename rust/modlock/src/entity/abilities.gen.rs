@@ -3357,6 +3357,10 @@ impl CCitadel_Ability_MeleeParry {
         self.field("m_flParryStartTime")
     }
 
+    pub fn m_flParryActiveTime(self) -> Field<f32> {
+        self.field("m_flParryActiveTime")
+    }
+
     pub fn m_bAttackParried(self) -> Field<bool> {
         self.field("m_bAttackParried")
     }
@@ -4793,10 +4797,6 @@ class!(CCitadel_Ability_Stomp: CCitadelBaseAbility);
 impl CCitadel_Ability_Stomp {
     pub fn m_vStompPos(self) -> Field<Vector> {
         self.field("m_vStompPos")
-    }
-
-    pub fn m_vStompDir(self) -> Field<Vector> {
-        self.field("m_vStompDir")
     }
 
     pub fn m_vecStompedEnemies(self) -> List<CEntityInstance> {

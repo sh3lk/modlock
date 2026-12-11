@@ -661,6 +661,13 @@ pub const fn citadel_heal_target() -> Command {
     Command::new("citadel_heal_target")
 }
 
+/// Explode the nearest hideout ball as if you'd dropped a run of \<juggles\>,
+/// without shattering it. Usage: citadel_hideout_ball_explode \<juggles\>
+/// \[nodamage\].
+pub const fn citadel_hideout_ball_explode() -> Command {
+    Command::new("citadel_hideout_ball_explode")
+}
+
 /// citadel_increment_killstreak \[player_slot\] \[first_blood\].
 pub const fn citadel_increment_killstreak() -> Command {
     Command::new("citadel_increment_killstreak")
@@ -994,6 +1001,12 @@ pub const fn cl_particles_dumpsimlist() -> Command {
 /// Show precache info (client).
 pub const fn cl_precacheinfo() -> Command {
     Command::new("cl_precacheinfo")
+}
+
+/// Print client spawn group and manifest counts. Pass 'loading' to list groups
+/// still loading.
+pub const fn cl_spawngroup_stats() -> Command {
+    Command::new("cl_spawngroup_stats")
 }
 
 /// Spew serializers.
@@ -4673,6 +4686,12 @@ pub const fn sv_shutdown() -> Command {
 /// print soundscapes.
 pub const fn sv_soundscape_printdebuginfo() -> Command {
     Command::new("sv_soundscape_printdebuginfo")
+}
+
+/// Print server spawn group and manifest counts. Pass 'loading' to list groups
+/// still loading.
+pub const fn sv_spawngroup_stats() -> Command {
+    Command::new("sv_spawngroup_stats")
 }
 
 /// Spew serializer meta.
