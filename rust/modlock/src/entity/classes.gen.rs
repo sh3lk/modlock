@@ -2310,6 +2310,10 @@ impl CPathWithDynamicNodes {
     pub fn m_bIgnoreParentRotation(self) -> Field<bool> {
         self.field("m_bIgnoreParentRotation")
     }
+
+    pub fn m_bAlwaysReevaluateSpline(self) -> Field<bool> {
+        self.field("m_bAlwaysReevaluateSpline")
+    }
 }
 
 class!(CPathMover: CPathWithDynamicNodes);
@@ -7519,8 +7523,8 @@ impl CCitadelGameRules {
         self.field("m_nCorruptedPenaltySeed")
     }
 
-    pub fn m_nNumCorruptedItemsLimit(self) -> Field<i32> {
-        self.field("m_nNumCorruptedItemsLimit")
+    pub fn m_bChristmasBrokerDisabledByLobby(self) -> Field<bool> {
+        self.field("m_bChristmasBrokerDisabledByLobby")
     }
 
     pub fn m_nKothScoringTeam(self) -> Field<i32> {
@@ -7617,10 +7621,6 @@ impl CCitadelGameRules {
 
     pub fn m_bIsEarlyCrateGamestate(self) -> Field<bool> {
         self.field("m_bIsEarlyCrateGamestate")
-    }
-
-    pub fn m_nNumCorruptedItemShopSpawns(self) -> Field<i32> {
-        self.field("m_nNumCorruptedItemShopSpawns")
     }
 
     pub fn m_flGameTimeAllPlayersDisconnected(self) -> Field<f32> {

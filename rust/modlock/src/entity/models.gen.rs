@@ -1127,10 +1127,6 @@ impl CCitadelPlayerPawn {
         self.field("m_unHeroBuildID")
     }
 
-    pub fn m_sHeroBuildSerialized(self) -> Field<String> {
-        self.field("m_sHeroBuildSerialized")
-    }
-
     pub fn m_hViewEntityForObserver(self) -> Handle<CBaseEntity> {
         self.field("m_hViewEntityForObserver")
     }
@@ -1857,6 +1853,10 @@ impl CCitadelHideoutInteractableProp {
         self.field("m_flInteractDistance")
     }
 
+    pub fn m_strInteractParticle(self) -> Field<String> {
+        self.field("m_strInteractParticle")
+    }
+
     pub fn m_strWorldPanelEntity(self) -> Field<String> {
         self.field("m_strWorldPanelEntity")
     }
@@ -1925,52 +1925,8 @@ impl CCitadel_DynamicProp {
 class!(CCitadel_NewYears_Fireworks: CDynamicProp);
 
 impl CCitadel_NewYears_Fireworks {
-    pub fn m_unShowDurationSeconds(self) -> Field<u32> {
-        self.field("m_unShowDurationSeconds")
-    }
-
     pub fn m_unShowDelaySeconds(self) -> Field<u32> {
         self.field("m_unShowDelaySeconds")
-    }
-
-    pub fn m_flFireworkIntervalMin(self) -> Field<f32> {
-        self.field("m_flFireworkIntervalMin")
-    }
-
-    pub fn m_flFireworkIntervalMax(self) -> Field<f32> {
-        self.field("m_flFireworkIntervalMax")
-    }
-
-    pub fn m_sFireworkParticle1(self) -> Field<String> {
-        self.field("m_sFireworkParticle1")
-    }
-
-    pub fn m_sFireworkParticle2(self) -> Field<String> {
-        self.field("m_sFireworkParticle2")
-    }
-
-    pub fn m_sFireworkParticle3(self) -> Field<String> {
-        self.field("m_sFireworkParticle3")
-    }
-
-    pub fn m_sFireworkParticle4(self) -> Field<String> {
-        self.field("m_sFireworkParticle4")
-    }
-
-    pub fn m_sFireworkParticle5(self) -> Field<String> {
-        self.field("m_sFireworkParticle5")
-    }
-
-    pub fn m_sFireworkParticle6(self) -> Field<String> {
-        self.field("m_sFireworkParticle6")
-    }
-
-    pub fn m_sFireworkParticle7(self) -> Field<String> {
-        self.field("m_sFireworkParticle7")
-    }
-
-    pub fn m_sFireworkParticle8(self) -> Field<String> {
-        self.field("m_sFireworkParticle8")
     }
 
     pub fn m_iszSoundName(self) -> Field<String> {
@@ -3169,6 +3125,10 @@ impl CNPC_ShieldedSentry {
 
     pub fn m_flAttackDelay(self) -> Field<f32> {
         self.field("m_flAttackDelay")
+    }
+
+    pub fn m_hDeployingAbility(self) -> Handle<CCitadelBaseAbility> {
+        self.field("m_hDeployingAbility")
     }
 }
 
@@ -6348,6 +6308,16 @@ impl CCitadelZipLineNode {
 
 class!(CCitadel_Hideout_Ball: CBaseModelEntity);
 
+impl CCitadel_Hideout_Ball {
+    pub fn m_nApexCount(self) -> Field<i32> {
+        self.field("m_nApexCount")
+    }
+
+    pub fn m_bJuggleRunActive(self) -> Field<bool> {
+        self.field("m_bJuggleRunActive")
+    }
+}
+
 class!(CCitadel_Ice_Path_Shard_Physics: CBaseModelEntity);
 
 impl CCitadel_Ice_Path_Shard_Physics {
@@ -6829,6 +6799,10 @@ impl CFuncMover {
         self.field("m_hStopAtNode")
     }
 
+    pub fn m_flMoveToT(self) -> Field<f32> {
+        self.field("m_flMoveToT")
+    }
+
     pub fn m_flPathLocationToBeginStop(self) -> Field<f32> {
         self.field("m_flPathLocationToBeginStop")
     }
@@ -6941,6 +6915,18 @@ impl CFuncMover {
         self.field("m_eTransitionedToPathNodeAction")
     }
 
+    pub fn m_bTransitionOrientationCorrectionPending(self) -> Field<bool> {
+        self.field("m_bTransitionOrientationCorrectionPending")
+    }
+
+    pub fn m_flTimeTransitionOrientationCorrectionStart(self) -> Field<f32> {
+        self.field("m_flTimeTransitionOrientationCorrectionStart")
+    }
+
+    pub fn m_flTransitionOrientationCorrectionTime(self) -> Field<f32> {
+        self.field("m_flTransitionOrientationCorrectionTime")
+    }
+
     pub fn m_nDelayedTeleportToNode(self) -> Field<i32> {
         self.field("m_nDelayedTeleportToNode")
     }
@@ -7047,6 +7033,10 @@ impl CFuncMover {
 
     pub fn m_nTickMovementRan(self) -> Field<i32> {
         self.field("m_nTickMovementRan")
+    }
+
+    pub fn m_nTickDependenciesResolved(self) -> Field<i32> {
+        self.field("m_nTickDependenciesResolved")
     }
 
     pub fn m_nNextTransitionId(self) -> Field<i32> {
@@ -7229,6 +7219,10 @@ impl CFuncRotator {
         self.field("m_nTickRotateRan")
     }
 
+    pub fn m_nTickDependenciesResolved(self) -> Field<i32> {
+        self.field("m_nTickDependenciesResolved")
+    }
+
     pub fn m_bStartedRotating(self) -> Field<bool> {
         self.field("m_bStartedRotating")
     }
@@ -7291,6 +7285,14 @@ impl CFuncRotator {
 
     pub fn m_bQueueStop(self) -> Field<bool> {
         self.field("m_bQueueStop")
+    }
+
+    pub fn m_bIsImGuiLogging(self) -> Field<bool> {
+        self.field("m_bIsImGuiLogging")
+    }
+
+    pub fn m_bIsImGuiEntTextLogging(self) -> Field<bool> {
+        self.field("m_bIsImGuiEntTextLogging")
     }
 }
 

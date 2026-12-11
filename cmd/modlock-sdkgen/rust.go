@@ -145,13 +145,24 @@ type rustWriter struct {
 	names map[string]string
 	// absent holds each field that stays Option in Rust.
 	absent map[*field]bool
+	// cases holds messages named as a oneof case, so an empty case message
+	// still gets a struct for its variant to carry.
+	cases map[*message]bool
 	// spared holds each name of rustSpare the schema has a field for.
 	spared map[string]bool
 }
 
 // writeRust returns rust/modlock/src/host.gen.rs.
 func writeRust(b *bindings) ([]byte, error) {
-	w := &rustWriter{directions: b.directions, b: b, names: map[string]string{}, absent: b.rustAbsent, spared: map[string]bool{}}
+	cases := map[*message]bool{}
+	for m := range b.rustMessages {
+		for _, f := range m.fields {
+			if f.oneof != nil && f.message != nil {
+				cases[f.message] = true
+			}
+		}
+	}
+	w := &rustWriter{directions: b.directions, b: b, names: map[string]string{}, absent: b.rustAbsent, cases: cases, spared: map[string]bool{}}
 
 	// Write the types in schema order, then the classes, calls and events.
 	w.out.WriteString(rustPreamble)
@@ -162,7 +173,7 @@ func writeRust(b *bindings) ([]byte, error) {
 		w.writeEnum(e)
 	}
 	for m := range b.rustMessages {
-		if m.isEmpty() {
+		if m.isEmpty() && !w.cases[m] {
 			continue
 		}
 		if err := w.declare(w.messageName(m), m.full); err != nil {
@@ -324,24 +335,28 @@ func (w *rustWriter) writeStruct(m *message) error {
 	} else {
 		w.line(0, "#[derive(Clone, Debug, Default, PartialEq)]")
 	}
-	w.line(0, "pub struct %s {", name)
-	for _, member := range members {
-		if o := member.oneof; o != nil {
-			w.doc(1, pythonFieldDoc(m, rename(o.doc, camel(o.name), o.name)))
-			w.line(1, "pub %s: Option<%s>,", rustIdent(o.name), w.oneofName(m, o))
-			continue
-		}
-		doc := pythonFieldDoc(m, member.field.doc)
-		if w.nobody(member.field) {
-			if member.field.kind != descriptorpb.FieldDescriptorProto_TYPE_INT32 {
-				return fmt.Errorf("%s holds nobody as -1, but is no int32", member.field.name)
+	if len(members) == 0 {
+		w.line(0, "pub struct %s {}", name)
+	} else {
+		w.line(0, "pub struct %s {", name)
+		for _, member := range members {
+			if o := member.oneof; o != nil {
+				w.doc(1, pythonFieldDoc(m, rename(o.doc, camel(o.name), o.name)))
+				w.line(1, "pub %s: Option<%s>,", rustIdent(o.name), w.oneofName(m, o))
+				continue
 			}
-			doc += "\nNone stands for the schema's -1."
+			doc := pythonFieldDoc(m, member.field.doc)
+			if w.nobody(member.field) {
+				if member.field.kind != descriptorpb.FieldDescriptorProto_TYPE_INT32 {
+					return fmt.Errorf("%s holds nobody as -1, but is no int32", member.field.name)
+				}
+				doc += "\nNone stands for the schema's -1."
+			}
+			w.doc(1, doc)
+			w.line(1, "pub %s: %s,", rustIdent(member.field.name), w.memberType(m, member.field))
 		}
-		w.doc(1, doc)
-		w.line(1, "pub %s: %s,", rustIdent(member.field.name), w.memberType(m, member.field))
+		w.line(0, "}")
 	}
-	w.line(0, "}")
 	w.line(0, "")
 	for _, o := range m.oneofs {
 		w.writeOneof(w.oneofName(m, o), m, o)
@@ -990,6 +1005,29 @@ func (w *rustWriter) writeCall(c *call, depth int) error {
 		return nil
 	}
 
+	// A union response returns itself directly, rather than one field of a
+	// wrapper message.
+	if c.returnsResponse() {
+		reader := "host::call"
+		if c.method.readOnly {
+			reader = "host::read"
+		}
+		w.line(depth, "pub fn %s(%s) -> Option<%s> {", name, strings.Join(params, ", "), w.base(c.result))
+		w.line(depth+1, "%s(", reader)
+		w.line(depth+2, "%q,", c.method.name)
+		if len(encode) == 0 {
+			w.line(depth+2, "%s,", write)
+		} else {
+			w.line(depth+2, "%s", write)
+			w.lines(depth+3, encode)
+			w.line(depth+2, "},")
+		}
+		w.line(depth+2, "|r| %s::decode(r.rest()),", w.base(c.result))
+		w.line(depth+1, ").flatten()")
+		w.line(depth, "}")
+		return nil
+	}
+
 	// Any other returns its response's field: a list empty when the call
 	// fails, a plain bool false, and anything else None. A message, and a
 	// field marked optional, is also None when the host leaves it out.
@@ -1435,7 +1473,7 @@ func (w *rustWriter) writeRoundTrip() {
 	w.line(1, "let decoded = match name {")
 	for m := range w.b.rustMessages {
 		switch {
-		case m.isEmpty() || w.omitted[m] != nil:
+		case m.isEmpty() && !w.cases[m] || w.omitted[m] != nil:
 		case m.isUnion():
 			w.line(2, "%q => %s::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),", m.name, w.messageName(m))
 		default:

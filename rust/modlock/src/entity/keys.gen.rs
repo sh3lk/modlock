@@ -539,10 +539,11 @@ pub struct CCitadelHideoutInteractablePropKeys {
     pub interact_distance: Option<f32>,
     pub interact_style: Option<i32>,
     pub hideout_action: Option<i32>,
+    pub interact_particle: Option<String>,
     pub world_panel: Option<String>,
     pub world_panel_opacity_curve: Option<String>,
 }
-keys!(CCitadelHideoutInteractablePropKeys: CDynamicPropKeys { interact_loc_string => "interact_loc_string", interact_distance => "interact_distance", interact_style => "interact_style", hideout_action => "hideout_action", world_panel => "world_panel", world_panel_opacity_curve => "world_panel_opacity_curve" });
+keys!(CCitadelHideoutInteractablePropKeys: CDynamicPropKeys { interact_loc_string => "interact_loc_string", interact_distance => "interact_distance", interact_style => "interact_style", hideout_action => "hideout_action", interact_particle => "interact_particle", world_panel => "world_panel", world_panel_opacity_curve => "world_panel_opacity_curve" });
 
 /// CCitadelHideoutInteractableTriggerKeys are the spawn key values CCitadelHideoutInteractableTrigger adds to its base's.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -616,22 +617,11 @@ keys!(CCitadel_PickupItemSpawnerKeys: CBaseAnimGraphKeys { });
 pub struct CCitadel_NewYears_FireworksKeys {
     /// base holds the keys of CDynamicProp.
     pub base: CDynamicPropKeys,
-    pub ShowDurationSeconds: Option<i32>,
     pub ShowDelaySeconds: Option<i32>,
-    pub FireworkIntervalMin: Option<f32>,
-    pub FireworkIntervalMax: Option<f32>,
-    pub FireworkParticle1: Option<String>,
-    pub FireworkParticle2: Option<String>,
-    pub FireworkParticle3: Option<String>,
-    pub FireworkParticle4: Option<String>,
-    pub FireworkParticle5: Option<String>,
-    pub FireworkParticle6: Option<String>,
-    pub FireworkParticle7: Option<String>,
-    pub FireworkParticle8: Option<String>,
     pub SoundName: Option<String>,
     pub StartSoundVerticalOffset: Option<f32>,
 }
-keys!(CCitadel_NewYears_FireworksKeys: CDynamicPropKeys { ShowDurationSeconds => "ShowDurationSeconds", ShowDelaySeconds => "ShowDelaySeconds", FireworkIntervalMin => "FireworkIntervalMin", FireworkIntervalMax => "FireworkIntervalMax", FireworkParticle1 => "FireworkParticle1", FireworkParticle2 => "FireworkParticle2", FireworkParticle3 => "FireworkParticle3", FireworkParticle4 => "FireworkParticle4", FireworkParticle5 => "FireworkParticle5", FireworkParticle6 => "FireworkParticle6", FireworkParticle7 => "FireworkParticle7", FireworkParticle8 => "FireworkParticle8", SoundName => "SoundName", StartSoundVerticalOffset => "StartSoundVerticalOffset" });
+keys!(CCitadel_NewYears_FireworksKeys: CDynamicPropKeys { ShowDelaySeconds => "ShowDelaySeconds", SoundName => "SoundName", StartSoundVerticalOffset => "StartSoundVerticalOffset" });
 
 /// CTriggerObscuredVolumeKeys are the spawn key values CTriggerObscuredVolume adds to its base's.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2060,6 +2050,7 @@ pub struct CFuncMoverKeys {
     pub distance_to_reach_zero_speed: Option<f32>,
     pub disable_deceleration_to_stop: Option<bool>,
     pub time_to_blend_to_new_orientation: Option<f32>,
+    pub transition_orientation_correction_time: Option<f32>,
     pub start_forward_sound: Option<String>,
     pub loop_forward_sound: Option<String>,
     pub stop_forward_sound: Option<String>,
@@ -2085,7 +2076,7 @@ pub struct CFuncMoverKeys {
     pub orientation_face_entity: Option<String>,
     pub offset_from_path: Option<Vector>,
 }
-keys!(CFuncMoverKeys: CBaseModelEntityKeys { path_name => "path_name", path_node_start => "path_node_start", path_node_end => "path_node_end", ignore_end_node => "ignore_end_node", starts_moving => "starts_moving", starts_in_reverse => "starts_in_reverse", starts_at_closest_point => "starts_at_closest_point", starts_at_end => "starts_at_end", starts_following_closest_mover => "starts_following_closest_mover", starts_following_closest_mover_when_within_distance => "starts_following_closest_mover_when_within_distance", starts_following_closest_mover_when_outside_distance => "starts_following_closest_mover_when_outside_distance", starts_following_closest_mover_strategy => "starts_following_closest_mover_strategy", time_to_reach_max_speed => "time_to_reach_max_speed", distance_to_reach_max_speed => "distance_to_reach_max_speed", time_to_reach_zero_speed => "time_to_reach_zero_speed", distance_to_reach_zero_speed => "distance_to_reach_zero_speed", disable_deceleration_to_stop => "disable_deceleration_to_stop", time_to_blend_to_new_orientation => "time_to_blend_to_new_orientation", start_forward_sound => "start_forward_sound", loop_forward_sound => "loop_forward_sound", stop_forward_sound => "stop_forward_sound", start_reverse_sound => "start_reverse_sound", loop_reverse_sound => "loop_reverse_sound", stop_reverse_sound => "stop_reverse_sound", arrive_at_destination_sound => "arrive_at_destination_sound", CreateMovableNavMesh => "CreateMovableNavMesh", create_surface_graph => "create_surface_graph", AllowMovableNavMeshDockingOnEntireEntity => "AllowMovableNavMeshDockingOnEntireEntity", orientation_match_entity => "orientation_match_entity", follow_entity => "follow_entity", follow_other_mover_entity => "follow_other_mover_entity", follow_other_mover_distance => "follow_other_mover_distance", follow_other_mover_ratio => "follow_other_mover_ratio", follow_other_mover_spring_strength => "follow_other_mover_spring_strength", follow_other_mover_constraint_priority => "follow_other_mover_constraint_priority", follow_other_mover_constraint => "follow_other_mover_constraint", path_rebuild_strategy => "path_rebuild_strategy", speed => "speed", move_type => "move_type", orientation_update => "orientation_update", orientation_face_entity => "orientation_face_entity", offset_from_path => "offset_from_path" });
+keys!(CFuncMoverKeys: CBaseModelEntityKeys { path_name => "path_name", path_node_start => "path_node_start", path_node_end => "path_node_end", ignore_end_node => "ignore_end_node", starts_moving => "starts_moving", starts_in_reverse => "starts_in_reverse", starts_at_closest_point => "starts_at_closest_point", starts_at_end => "starts_at_end", starts_following_closest_mover => "starts_following_closest_mover", starts_following_closest_mover_when_within_distance => "starts_following_closest_mover_when_within_distance", starts_following_closest_mover_when_outside_distance => "starts_following_closest_mover_when_outside_distance", starts_following_closest_mover_strategy => "starts_following_closest_mover_strategy", time_to_reach_max_speed => "time_to_reach_max_speed", distance_to_reach_max_speed => "distance_to_reach_max_speed", time_to_reach_zero_speed => "time_to_reach_zero_speed", distance_to_reach_zero_speed => "distance_to_reach_zero_speed", disable_deceleration_to_stop => "disable_deceleration_to_stop", time_to_blend_to_new_orientation => "time_to_blend_to_new_orientation", transition_orientation_correction_time => "transition_orientation_correction_time", start_forward_sound => "start_forward_sound", loop_forward_sound => "loop_forward_sound", stop_forward_sound => "stop_forward_sound", start_reverse_sound => "start_reverse_sound", loop_reverse_sound => "loop_reverse_sound", stop_reverse_sound => "stop_reverse_sound", arrive_at_destination_sound => "arrive_at_destination_sound", CreateMovableNavMesh => "CreateMovableNavMesh", create_surface_graph => "create_surface_graph", AllowMovableNavMeshDockingOnEntireEntity => "AllowMovableNavMeshDockingOnEntireEntity", orientation_match_entity => "orientation_match_entity", follow_entity => "follow_entity", follow_other_mover_entity => "follow_other_mover_entity", follow_other_mover_distance => "follow_other_mover_distance", follow_other_mover_ratio => "follow_other_mover_ratio", follow_other_mover_spring_strength => "follow_other_mover_spring_strength", follow_other_mover_constraint_priority => "follow_other_mover_constraint_priority", follow_other_mover_constraint => "follow_other_mover_constraint", path_rebuild_strategy => "path_rebuild_strategy", speed => "speed", move_type => "move_type", orientation_update => "orientation_update", orientation_face_entity => "orientation_face_entity", offset_from_path => "offset_from_path" });
 
 /// CFuncMoverRouterKeys are the spawn key values CFuncMoverRouter adds to its base's.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3716,8 +3707,9 @@ pub struct CPathWithDynamicNodesKeys {
     /// base holds the keys of CPathSimple.
     pub base: CPathSimpleKeys,
     pub preferred_direction: Option<i32>,
+    pub always_reevaluate_path: Option<bool>,
 }
-keys!(CPathWithDynamicNodesKeys: CPathSimpleKeys { preferred_direction => "preferred_direction" });
+keys!(CPathWithDynamicNodesKeys: CPathSimpleKeys { preferred_direction => "preferred_direction", always_reevaluate_path => "always_reevaluate_path" });
 
 /// CPathMoverKeys are the spawn key values CPathMover adds to its base's.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -3980,6 +3980,17 @@ impl CFuncMover {
         send(self.handle, "SetSpeedImmediate", Some(value.into()), Some(activator))
     }
 
+    /// input_SetT sends SetT. Snap the mover to the given T value on its path.
+    pub fn input_SetT(self, value: f32) -> bool {
+        send(self.handle, "SetT", Some(value.into()), None)
+    }
+
+    /// input_SetT_by sends SetT as input_SetT does, caused by the entity of
+    /// handle activator.
+    pub fn input_SetT_by(self, value: f32, activator: u32) -> bool {
+        send(self.handle, "SetT", Some(value.into()), Some(activator))
+    }
+
     /// input_SetTimeToBlendToNewOrientation sends
     /// SetTimeToBlendToNewOrientation.
     pub fn input_SetTimeToBlendToNewOrientation(self, value: f32) -> bool {
