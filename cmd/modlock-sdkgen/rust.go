@@ -1038,6 +1038,8 @@ func (w *rustWriter) writeCallFor(c *call, owner *class, depth int) error {
 		reader := "host::call"
 		if c.method.readOnly {
 			reader = "host::read"
+		} else if keeps {
+			reader = "host::call_keeping"
 		}
 		w.line(depth, "pub fn %s(%s) -> Option<%s> {", name, strings.Join(params, ", "), w.base(c.result))
 		w.line(depth+1, "%s(", reader)

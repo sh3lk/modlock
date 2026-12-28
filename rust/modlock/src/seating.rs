@@ -138,6 +138,7 @@ pub(crate) fn frame(seconds: f64) {
                 match seats.held(member) {
                     Some(wish) => wish.want.clone(),
                     None => Want {
+                        hero: Some(HeroPick::Free),
                         respawn: seats.respawn,
                         ..Want::default()
                     },

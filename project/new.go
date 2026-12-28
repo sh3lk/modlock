@@ -45,7 +45,8 @@ func LanguageExtension(language wasm.Manifest_Language) string {
 // New writes a project for a mod named name in language to dir, which must
 // not exist or be empty. A Go project fetches the Modlock library at
 // version, such as "v0.2.0" or "latest"; a script, Luau or Python project
-// receives this release's library. output receives the tools' messages.
+// receives this release's library; a Rust project names the release in its
+// Cargo.toml. output receives the tools' messages.
 func New(ctx context.Context, dir, name string, language wasm.Manifest_Language, version string, output io.Writer) (*Project, error) {
 	// Name the mod after its directory.
 	dir, err := filepath.Abs(dir)

@@ -224,13 +224,7 @@ pub fn modifier_event<M: 'static>(
     name: &str,
     handler: impl Fn(&mut M, &ModifierFiredEvent) + 'static,
 ) {
-    let sent = asked_for().map(|asked| {
-        fn bare(s: &str) -> &str {
-            s.strip_prefix("MODIFIER_EVENT_").unwrap_or(s)
-        }
-        let want = bare(name);
-        asked.modifier_events.iter().any(|n| bare(n) == want)
-    });
+    let sent = asked_for().map(|asked| asked.modifier_events.iter().any(|n| n == name));
     warn_late("modifier_event", sent);
     let erased: Modifier = Rc::new(move |m, event| {
         if let Some(m) = m.downcast_mut::<M>() {
@@ -453,7 +447,18 @@ pub fn players() -> Vec<Connection> {
         return roster;
     }
     host::read("Players", |_| {}, |r| PlayersResponse::decode(r.rest()))
-        .map(|response| response.players)
+        .map(|response| {
+            response
+                .players
+                .into_iter()
+                .map(|mut c| {
+                    if c.language.is_empty() {
+                        c.language = "en".to_owned();
+                    }
+                    c
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 

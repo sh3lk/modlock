@@ -376,10 +376,10 @@ let guardian = create_entity(&EntityOptions {
     ..Default::default()
 });
 if let Some(guardian) = guardian {
-    fire_input(guardian, "Alpha", Some(&EntityValue::Integer(128)), None);
-    fire_input(guardian, "Color", Some(&EntityValue::Color(0x00ff00ff)), None);
-    fire_input(guardian, "DisableShadow", None, None);
-    remove_entity(guardian);
+    fire_input(guardian.entity, "Alpha", Some(&EntityValue::Integer(128)), None);
+    fire_input(guardian.entity, "Color", Some(&EntityValue::Color(0x00ff00ff)), None);
+    fire_input(guardian.entity, "DisableShadow", None, None);
+    guardian.remove();
 }
 ```
 
@@ -573,7 +573,10 @@ let options = EntityOptions {
     ..Default::default()
 };
 if let Some(dialog) = entity::point_clientui_dialog().create(&options) {
-    show_entity_only_to(dialog.handle, &[player.slot()]);
+    Entity {
+        entity: dialog.handle,
+    }
+    .show_only_to(&[player.slot()]);
 }
 ```
 

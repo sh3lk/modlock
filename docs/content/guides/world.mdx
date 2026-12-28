@@ -82,7 +82,7 @@ let label = create_text(&TextOptions {
 });
 if let Some(label) = label {
     label.set_text("GO!");
-    label.r#move(&Vector::new(0.0, 0.0, 260.0), None);
+    label.r#move(Some(&Vector::new(0.0, 0.0, 260.0)), None, None);
     label.remove();
 }
 ```

@@ -65,7 +65,7 @@ mod.OnInput(func(p mod.Player, pressed, released uint64) {
 ```rust
 impl Mod for Hello {
     fn start(&mut self, _event: &StartEvent) {
-        watch_input(Buttons::RELOAD | Buttons::USE);
+        watch_input(Buttons::RELOAD | Buttons::ITEM4);
     }
 
     fn input(&mut self, event: &InputEvent) {

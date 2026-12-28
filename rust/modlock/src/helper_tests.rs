@@ -1695,17 +1695,13 @@ fn a_loaded_spot_places_and_bounces() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let record = calls.clone();
     let made = Rc::new(std::cell::Cell::new(0u32));
-    crate::host::fake::answer(move |method, data| {
+    crate::host::fake::answer(move |method, _| {
         record.borrow_mut().push(method.to_owned());
         let mut out = Vec::new();
         match method {
             "CreateModel" => {
                 made.set(made.get() + 1);
                 wire::uint32(&mut out, 1, made.get());
-            }
-            "WorldObjectEntity" | "ObjectEntity" | "Entity" => {
-                let (id, _) = request(data);
-                wire::uint32(&mut out, 1, id + 100);
             }
             "Trace" => {
                 let hit = TraceHit {
@@ -1935,7 +1931,6 @@ fn a_builder_drops_and_undoes() {
                 count.set(count.get() + 1);
                 wire::uint32(&mut out, 1, count.get());
             }
-            "ObjectEntity" => wire::uint32(&mut out, 1, request(data).0 + 100),
             _ => {}
         }
         Ok(out)
@@ -2040,7 +2035,6 @@ fn a_race_gate_stands_and_comes_down() {
                 made.set(made.get() + 1);
                 wire::uint32(&mut out, 1, made.get());
             }
-            "ObjectEntity" => wire::uint32(&mut out, 1, request(data).0 + 100),
             _ => {}
         }
         Ok(out)
@@ -2874,7 +2868,9 @@ fn cast_skips_away_members_and_respects_free_hero() {
         asked.borrow().clone()
     };
 
-    // A free hero on a team without a hero is never auto-picked.
+    // A free hero on a team without a hero is never auto-picked, by either
+    // Cast or set_respawn_delay.
+    crate::set_respawn_delay(Some(3.0));
     let grace = Connection {
         player: Player::of(5),
         name: "Grace".to_owned(),
@@ -2896,7 +2892,23 @@ fn cast_skips_away_members_and_respects_free_hero() {
         assert!(frame(seconds).is_empty());
     }
 
-    // Once she picks a hero and falls, Cast respawns her after the delay.
+    // Once she picks a hero and falls, set_respawn_delay respawns her once
+    // after the delay (local cast leaves respawn to seating).
+    let mut cast_no_respawn: Cast<Player> = Cast::new(crate::Bots::Skip);
+    let mut frame_no_respawn = |now: f64| {
+        asked.borrow_mut().clear();
+        crate::tests::send(Idle::default, &events, "Frame", &crate::tests::at(now));
+        cast_no_respawn.frame(
+            now,
+            |c| c.player,
+            |_, _| {},
+            |_| Want {
+                hero: Some(HeroPick::Free),
+                ..Default::default()
+            },
+        );
+        asked.borrow().clone()
+    };
     heroes.borrow_mut().insert(
         5,
         Pawn {
@@ -2906,10 +2918,10 @@ fn cast_skips_away_members_and_respects_free_hero() {
             ..Default::default()
         },
     );
-    assert!(frame(121.0).is_empty());
+    assert!(frame_no_respawn(121.0).is_empty());
     heroes.borrow_mut().get_mut(&5).unwrap().health = 0;
-    assert!(frame(122.0).is_empty());
-    assert_eq!(frame(125.0), ["Respawn"]);
+    assert!(frame_no_respawn(122.0).is_empty());
+    assert_eq!(frame_no_respawn(125.0), ["Respawn"]);
 
     // While away, Cast does not ask for a hero or respawn even if wanted.
     report(vec![Connection {
@@ -2930,4 +2942,5 @@ fn cast_skips_away_members_and_respects_free_hero() {
         },
     );
     assert!(asked.borrow().is_empty());
+    crate::set_respawn_delay(None);
 }
