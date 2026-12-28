@@ -72,8 +72,8 @@ pub use element::{Press, Pressed};
 pub use engine::{
     ability_bar_presses, ability_display, cancel_timeline, cursor_free, follow_action,
     follow_overlay, follow_placement, free_cursor, hide, hide_hud, ignore_ability_bar,
-    ignore_action, ignore_overlay, ignore_placement, in_hud_frame, play_timeline, route, sheet,
-    show, sound, toast, toast_for, Placement,
+    ignore_action, ignore_overlay, ignore_placement, in_hud_frame, over_shop, play_timeline, route,
+    sheet, show, sound, toast, toast_for, Placement,
 };
 pub use modlock_macros::{component, ui};
 pub use speakers::{show_speakers, Speakers};

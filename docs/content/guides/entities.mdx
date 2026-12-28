@@ -63,8 +63,10 @@ do.
 
 A `handle` field can name no entity, such as the hook's victim while the hook
 holds nobody. `readField` then answers `undefined` in TypeScript, `nil` in Luau
-and Go, and `None` in Python. `readModifierField` does the same. A list keeps
-the entry, as the number 4294967295, so the others stay in place.
+and Go, and `None` in Python; in Rust, `read_field` returns `None` for
+`INVALID_HANDLE` (`0xFFFF_FFFF`). `readModifierField` (`read_modifier_field` in
+Rust) does the same. A list keeps the entry, as the number 4294967295, so the
+others stay in place.
 
 For an animated prop, the host finds the `CBaseAnimGraphController` fields
 through the prop's body component.

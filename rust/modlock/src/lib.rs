@@ -47,6 +47,8 @@ pub mod theme;
 pub mod ui;
 pub mod wire;
 
+mod animation;
+mod atmosphere;
 mod bits;
 mod budget;
 mod bystander;
@@ -83,6 +85,11 @@ mod helper_tests;
 #[cfg(test)]
 mod tests;
 
+pub use animation::{animation_track, play_model_animation, AnimationMode};
+pub use atmosphere::{
+    pack_color, set_atmosphere, set_material_group, set_render_alpha, set_render_color,
+    AtmosphereOptions, MaterialGroup,
+};
 pub use bits::{Buttons, Layers};
 pub use budget::late;
 pub use bystander::{
@@ -127,6 +134,11 @@ pub use ui::{
 
 /// prelude holds what a mod names: the calls, their types and the events.
 pub mod prelude {
+    pub use crate::animation::{animation_track, play_model_animation, AnimationMode};
+    pub use crate::atmosphere::{
+        pack_color, set_atmosphere, set_material_group, set_render_alpha, set_render_color,
+        AtmosphereOptions, MaterialGroup,
+    };
     pub use crate::bits::{Buttons, Layers};
     pub use crate::budget::late;
     pub use crate::bystander::{hold_bystander, spectate_from, Spectating};

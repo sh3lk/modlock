@@ -22,6 +22,9 @@ pub enum HeroPick {
     /// released hero.
     #[default]
     Any,
+    /// Free leaves the hero to the player and the game. Unlike None, a human
+    /// who stands on a team without a hero is not given a random one.
+    Free,
     /// Named is a hero by its name as players know it or as the game does,
     /// such as haze or hero_haze.
     Named(String),
@@ -33,21 +36,27 @@ pub enum HeroPick {
 /// languages' libraries spell it.
 const ANY_HERO: &str = "any";
 
+/// FREE_HERO is the name that stands for HeroPick::Free, as the other
+/// languages' libraries spell it.
+const FREE_HERO: &str = "free";
+
 impl From<&str> for HeroPick {
     fn from(name: &str) -> Self {
-        if name == ANY_HERO {
-            return HeroPick::Any;
+        match name {
+            ANY_HERO => HeroPick::Any,
+            FREE_HERO => HeroPick::Free,
+            _ => HeroPick::Named(name.to_owned()),
         }
-        HeroPick::Named(name.to_owned())
     }
 }
 
 impl From<String> for HeroPick {
     fn from(name: String) -> Self {
-        if name == ANY_HERO {
-            return HeroPick::Any;
+        match name.as_str() {
+            ANY_HERO => HeroPick::Any,
+            FREE_HERO => HeroPick::Free,
+            _ => HeroPick::Named(name),
         }
-        HeroPick::Named(name)
     }
 }
 
@@ -85,7 +94,7 @@ pub enum Bots {
 
 /// Seat is one member with what Cast last saw of their hero.
 struct Seat<T> {
-    /// connection is the member's connection as it joined.
+    /// connection is the member's connection as the host last reported it.
     connection: Connection,
     member: T,
     /// pawn is the member's hero this frame, or None.
@@ -98,6 +107,7 @@ struct Seat<T> {
     hero: u32,
     /// hero_lost_at is when the member last went from a hero to none.
     hero_lost_at: f64,
+    /// joined_at is when the member joined, or was last away.
     joined_at: f64,
     /// asked_at is when Cast last asked the game for the want.
     asked_at: f64,
@@ -247,17 +257,24 @@ impl<T> Cast<T> {
         mut leave: impl FnMut(T, &Connection),
     ) {
         // A member leaves when their slot empties or a new connection takes
-        // it.
-        let present: HashMap<i32, u32> = players
+        // it. Refresh the connection of each member who stays so away status
+        // stays current.
+        let present: HashMap<i32, &Connection> = players
             .iter()
-            .map(|connection| (connection.player.slot(), connection.generation))
+            .map(|connection| (connection.player.slot(), connection))
             .collect();
-        let (kept, left): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.seats)
-                .into_iter()
-                .partition(|seat| {
-                    present.get(&seat.player().slot()) == Some(&seat.connection.generation)
-                });
+        let mut kept = Vec::new();
+        let mut left = Vec::new();
+        for mut seat in std::mem::take(&mut self.seats) {
+            if let Some(connection) = present.get(&seat.player().slot()) {
+                if connection.generation == seat.connection.generation {
+                    seat.connection = (*connection).clone();
+                    kept.push(seat);
+                    continue;
+                }
+            }
+            left.push(seat);
+        }
         self.seats = kept;
         for seat in left {
             leave(seat.member, &seat.connection);
@@ -324,6 +341,12 @@ impl<T> Cast<T> {
 
         // Note when a member who had a hero is left without one, so a hero
         // change the game is making finishes before Cast seats them again.
+        // The game refuses to seat a player who is away, so leave their hero
+        // until they return.
+        if seat.connection.away {
+            seat.joined_at = now;
+            return;
+        }
         if had == 0 && seat.hero != 0 {
             seat.hero_lost_at = now;
         }
@@ -336,7 +359,11 @@ impl<T> Cast<T> {
             return;
         }
         let want = want(&seat.member);
-        let hero = want.hero.clone().or_else(|| stranded(seat, now));
+        let hero = match want.hero.clone() {
+            Some(HeroPick::Free) => None,
+            Some(hero) => Some(hero),
+            None => stranded(seat, now),
+        };
         match hero {
             Some(hero) if !seated(seat, &want, &hero) => {
                 seat.asked_at = now;
@@ -366,6 +393,7 @@ impl<T> Cast<T> {
                 let pick = any_hero(self.seats[at].player().slot(), now, HEROES.len());
                 SelectHero::HeroName(HEROES[pick].name.to_owned())
             }
+            HeroPick::Free => return,
             HeroPick::Named(name) => SelectHero::HeroName(name),
             HeroPick::Id(id) => SelectHero::HeroId(id),
         };
@@ -429,7 +457,7 @@ fn seated<T>(seat: &Seat<T>, want: &Want, hero: &HeroPick) -> bool {
     // A name outside the released heroes, such as one the game added since,
     // is met by whatever hero the game gave for it.
     match hero {
-        HeroPick::Any => true,
+        HeroPick::Any | HeroPick::Free => true,
         HeroPick::Id(id) => shown == *id,
         HeroPick::Named(name) => hero_named(name).is_none_or(|known| shown == known.id),
     }

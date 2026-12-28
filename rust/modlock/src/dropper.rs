@@ -583,7 +583,7 @@ fn preview(builder: &mut Builder, model: String, scale: f32) {
 
     // Move an existing preview to the aim.
     if let Some(preview) = builder.preview {
-        preview.r#move(&position, Some(&facing));
+        preview.r#move(Some(&position), Some(&facing), None);
         return;
     }
 

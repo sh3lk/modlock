@@ -174,6 +174,44 @@ func init() {
 func main() {}
 ```
 
+```rust
+use std::collections::HashSet;
+
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct RestoreTracker {
+    restoring: HashSet<i32>,
+}
+
+impl RestoreTracker {
+    fn place_fresh_hero(&mut self, player: Player, position: Vector, facing: Angles) {
+        // Move first so a refused restore never leaves the hero at its old spot.
+        player.teleport(&position, &facing, Some(&Vector::default()));
+        let target = HeroTarget {
+            position,
+            facing,
+            fresh: Some(true),
+            ..Default::default()
+        };
+        if player.restore_hero(&target) {
+            self.restoring.insert(player.slot());
+        }
+    }
+}
+
+impl Mod for RestoreTracker {
+    fn restored(&mut self, event: &RestoredEvent) {
+        self.restoring.remove(&event.player.slot());
+        if !event.error.is_empty() {
+            event.player.chat(format!("Hero reset failed: {}", event.error));
+        }
+    }
+}
+
+modlock::run!(RestoreTracker::default());
+```
+
 </Samples>
 
 </div>

@@ -226,6 +226,61 @@ func init() {
 func main() {}
 ```
 
+```rust
+use std::collections::HashMap;
+
+use modlock::prelude::*;
+
+struct Seat {
+    generation: u32,
+    score: i32,
+    away: bool,
+}
+
+#[derive(Default)]
+struct Seats {
+    seats: HashMap<i32, Seat>,
+}
+
+impl Mod for Seats {}
+
+impl OnJoin for Seats {
+    fn player_away(&mut self, event: &PlayerAwayEvent) {
+        let c = &event.connection;
+        if let Some(seat) = self.seats.get_mut(&c.player.slot()) {
+            if seat.generation == c.generation {
+                seat.away = true;
+            }
+        }
+    }
+
+    fn player_returned(&mut self, event: &PlayerReturnedEvent) {
+        let c = &event.connection;
+        if let Some(seat) = self.seats.get_mut(&c.player.slot()) {
+            if seat.generation == c.generation {
+                seat.away = false;
+            }
+        }
+    }
+
+    fn player_left(&mut self, event: &PlayerLeftEvent) {
+        if !event.disconnected {
+            return;
+        }
+        let c = &event.connection;
+        if self
+            .seats
+            .get(&c.player.slot())
+            .is_some_and(|seat| seat.generation == c.generation)
+        {
+            self.seats.remove(&c.player.slot());
+        }
+    }
+}
+
+modlock::run!(Seats::default());
+```
+
 </Samples>
 
 </div>

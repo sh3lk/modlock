@@ -133,6 +133,47 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Waiting,
+    Countdown,
+    Live,
+    Post,
+}
+
+impl Phase {
+    fn is_active(self) -> bool {
+        matches!(self, Phase::Countdown | Phase::Live)
+    }
+}
+
+#[derive(Default)]
+struct ReloadGuard {
+    phase: Phase,
+    holding: bool,
+}
+
+impl ReloadGuard {
+    fn update_hold(&mut self, held: bool) {
+        if held != self.holding && hold_reload(held) {
+            self.holding = held;
+        }
+    }
+}
+
+impl Mod for ReloadGuard {
+    fn frame(&mut self, _event: &FrameEvent) {
+        self.update_hold(self.phase.is_active());
+    }
+}
+
+modlock::run!(ReloadGuard::default());
+```
+
 </Samples>
 
 </div>

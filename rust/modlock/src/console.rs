@@ -132,7 +132,8 @@ pub fn apply(settings: &[Setting]) -> Vec<&'static str> {
 /// arena returns the settings that empty a map for a mode of its own. The
 /// server runs frames with no one connected, which it otherwise skips, and
 /// no solo bot match, King of the Hill, troopers, jungle camps or practice
-/// bots start, nor does a player start on a zipline. A mode applies them
+/// bots start, nor does a player start on a zipline or get a free item from
+/// the Christmas Broker. A mode applies them
 /// before its own settings, which may override them:
 ///
 /// ```ignore
@@ -145,6 +146,7 @@ pub fn arena() -> Vec<Setting> {
         sv_hibernate_when_empty().to(false),
         citadel_solo_bot_match().to(false),
         citadel_koth_enabled().to(false),
+        citadel_christmas_broker_enabled().to(false),
         citadel_trooper_spawn_enabled().to(false),
         citadel_neutral_spawn_enabled().to(false),
         citadel_spawn_practice_bots().to(false),

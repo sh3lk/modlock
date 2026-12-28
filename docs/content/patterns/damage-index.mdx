@@ -217,6 +217,61 @@ func init() {
 func main() {}
 ```
 
+```rust
+use std::collections::{HashMap, HashSet};
+
+use modlock::prelude::*;
+
+struct PendingHit {
+    victim: Player,
+    amount: f32,
+}
+
+#[derive(Default)]
+struct DamageIndex {
+    by_entity: HashMap<u32, Player>,
+    protected_entities: HashSet<u32>,
+    pending: Vec<PendingHit>,
+}
+
+impl Mod for DamageIndex {
+    fn frame(&mut self, _event: &FrameEvent) {
+        self.by_entity.clear();
+        for c in players() {
+            if let Some(pawn) = c.player.pawn() {
+                self.by_entity.insert(pawn.entity, c.player);
+            }
+        }
+
+        for hit in self.pending.drain(..) {
+            hit.victim.chat(format!("Took {} damage", hit.amount.round()));
+        }
+    }
+}
+
+impl OnDamage for DamageIndex {
+    fn damage(&mut self, hit: &DamageEvent) -> DamageResult {
+        if self.protected_entities.contains(&hit.victim) {
+            return DamageResult {
+                block: Some(true),
+                ..Default::default()
+            };
+        }
+        if let Some(&victim) = self.by_entity.get(&hit.victim) {
+            if hit.amount > 0.0 {
+                self.pending.push(PendingHit {
+                    victim,
+                    amount: hit.amount,
+                });
+            }
+        }
+        DamageResult::default()
+    }
+}
+
+modlock::run!(DamageIndex::default());
+```
+
 </Samples>
 
 </div>

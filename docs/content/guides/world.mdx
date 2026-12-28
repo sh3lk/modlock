@@ -266,6 +266,26 @@ _, _ = mod.EmitSound(entity, "Music.Arp.Hideout.Bell", &mod.SoundOptions{
 })
 ```
 
+```rust
+emit_sound(
+    entity,
+    "Music.Arp.Hideout.Bell",
+    Some(&SoundOptions {
+        fields: vec![
+            SoundField {
+                name: "vsnd_selection_index".to_owned(),
+                value: Some(SoundValue::Number(6.0)),
+            },
+            SoundField {
+                name: "delay".to_owned(),
+                value: Some(SoundValue::Number(0.5)),
+            },
+        ],
+        ..Default::default()
+    }),
+);
+```
+
 </Samples>
 
 Most of the game's world sounds share a stack that reads these fields:
@@ -421,6 +441,14 @@ label, err := mod.CreateText(&mod.TextOptions{
 })
 ```
 
+```rust
+let label = create_text(&TextOptions {
+    text: "Finish".to_owned(),
+    position: Vector::new(0.0, 0.0, 128.0),
+    ..Default::default()
+});
+```
+
 </Samples>
 
 </div>
@@ -480,6 +508,13 @@ _ = mod.Precache(&mod.PrecacheOptions{
 })
 ```
 
+```rust
+precache(&PrecacheOptions {
+    heroes: vec!["hero_haze".to_owned()],
+    ..Default::default()
+});
+```
+
 </Samples>
 
 </div>
@@ -536,6 +571,10 @@ modlock.Entity(hit.entity).push(modlock.Vector(z=300))
 _ = mod.Entity{Handle: hit.GetEntity()}.Push(&mod.Vector{Z: 300}, nil)
 ```
 
+```rust
+Entity { entity: hit.entity }.push(&Vector::new(0.0, 0.0, 300.0), None);
+```
+
 </Samples>
 
 </div>
@@ -587,6 +626,10 @@ parrying = modlock.modifier_state(entity, "MODIFIER_STATE_PARRY_ACTIVE")
 
 ```go
 parrying, err := mod.ModifierState(entity, "MODIFIER_STATE_PARRY_ACTIVE")
+```
+
+```rust
+let parrying = modifier_state(entity, "MODIFIER_STATE_PARRY_ACTIVE");
 ```
 
 </Samples>
@@ -642,6 +685,10 @@ modlock.hide_cues([])
 
 ```go
 _ = mod.HideCues(nil)
+```
+
+```rust
+hide_cues(&[]);
 ```
 
 </Samples>
@@ -705,6 +752,10 @@ if err == nil {
 }
 ```
 
+```rust
+let name = entity_class(entity).map(|info| info.class_name);
+```
+
 </Samples>
 
 </div>
@@ -758,6 +809,10 @@ modlock.server_command("sv_hibernate_when_empty 0")
 
 ```go
 _ = mod.ServerCommand("sv_hibernate_when_empty 0")
+```
+
+```rust
+server_command("sv_hibernate_when_empty 0");
 ```
 
 </Samples>

@@ -122,6 +122,31 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct Who;
+
+impl Who {
+    fn who(&mut self, player: Player) {
+        for c in players() {
+            if c.ready && !c.bot {
+                player.chat(&c.name);
+            }
+        }
+    }
+}
+
+impl Mod for Who {
+    fn start(&mut self, _event: &StartEvent) {
+        command("who", Self::who);
+    }
+}
+
+modlock::run!(Who);
+```
+
 </Samples>
 
 </div>

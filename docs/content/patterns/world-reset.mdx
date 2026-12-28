@@ -176,6 +176,40 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct WorldReset {
+    markers: Vec<u32>,
+    needs_setup: bool,
+}
+
+impl WorldReset {
+    fn spawn_markers(&mut self) {
+        // Create map entities, fog volumes, or world markers here.
+    }
+}
+
+impl Mod for WorldReset {
+    fn world(&mut self, _event: &WorldEvent) {
+        // Entities from the previous map are already gone; drop their handles.
+        self.markers.clear();
+        self.needs_setup = true;
+    }
+
+    fn frame(&mut self, _event: &FrameEvent) {
+        if !self.needs_setup {
+            return;
+        }
+        self.needs_setup = false;
+        self.spawn_markers();
+    }
+}
+
+modlock::run!(WorldReset::default());
+```
+
 </Samples>
 
 </div>

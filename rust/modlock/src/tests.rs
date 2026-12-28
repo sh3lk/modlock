@@ -3254,3 +3254,182 @@ fn trace_distinguishes_hit_miss_unavailable_and_error() {
         None
     );
 }
+
+/// read_field and read_modifier_field turn INVALID_HANDLE (0xFFFFFFFF) into
+/// None for FieldType::Handle, while keeping it for other field types and
+/// inside lists.
+#[test]
+fn invalid_handle_reads_as_none() {
+    let no_entity = crate::entity::INVALID_HANDLE;
+    let held = Rc::new(std::cell::Cell::new(no_entity));
+    let current = held.clone();
+    fake::answer(move |_, _| {
+        let value = FieldValue::Number(current.get() as f64);
+        let mut out = Vec::new();
+        wire::nested(&mut out, 1, |out| value.encode(out));
+        Ok(out)
+    });
+
+    assert_eq!(
+        read_field(
+            1,
+            "CCitadel_Ability_Hook",
+            "m_hHookVictim",
+            FieldType::Handle
+        ),
+        None
+    );
+    assert_eq!(
+        read_modifier_field(
+            1,
+            "modifier",
+            "CBaseModifier",
+            "m_hCaster",
+            FieldType::Handle
+        ),
+        None
+    );
+    assert_eq!(
+        read_field(1, "CBaseEntity", "m_spawnflags", FieldType::Uint32),
+        Some(FieldValue::Number(no_entity as f64))
+    );
+    assert_eq!(
+        read_field_list(
+            1,
+            "CCitadel_Ability_Hook",
+            "m_hHookVictim",
+            FieldType::Handle
+        ),
+        vec![FieldValue::Number(no_entity as f64)]
+    );
+
+    for handle in [0u32, 42u32] {
+        held.set(handle);
+        assert_eq!(
+            read_field(
+                1,
+                "CCitadel_Ability_Hook",
+                "m_hHookVictim",
+                FieldType::Handle
+            ),
+            Some(FieldValue::Number(handle as f64))
+        );
+    }
+}
+
+/// ui::over_shop sets over_shop on the root node, and toast notices sit 340
+/// pixels above the bottom to clear the game's stats circles.
+#[test]
+fn over_shop_and_notice_margin() {
+    use crate::ui::*;
+    let calls = answer(|_| Ok(Vec::new()));
+    let player = Player::of(2);
+    assert!(over_shop(player, true));
+    let root_on = drawn(&calls)
+        .into_iter()
+        .flat_map(|(_, c)| c.set)
+        .find(|n| n.id.is_empty())
+        .unwrap();
+    assert!(root_on.over_shop);
+
+    assert!(over_shop(player, false));
+    let root_off = drawn(&calls)
+        .into_iter()
+        .flat_map(|(_, c)| c.set)
+        .find(|n| n.id.is_empty())
+        .unwrap();
+    assert!(!root_off.over_shop);
+
+    assert!(toast_for(player, "Clear", 2.0));
+    let stack = drawn(&calls)
+        .into_iter()
+        .flat_map(|(_, c)| c.set)
+        .find(|n| n.style.margin.as_ref().is_some_and(|m| m.bottom >= 300.0))
+        .unwrap();
+    assert_eq!(stack.style.margin.unwrap().bottom, 340.0);
+}
+
+/// v0.1.163 host calls, events, bits, and console arena entries encode and
+/// decode properly.
+#[test]
+fn v0_1_163_host_calls_and_events() {
+    let calls = answer(|method| {
+        let mut out = Vec::new();
+        if method == "Localize" {
+            wire::string(&mut out, 1, "Hello, Ada");
+        }
+        Ok(out)
+    });
+    let player = Player::of(3);
+
+    // Localize, KeepItemQuality, AdjustSound with fields, StopSoundByName.
+    assert_eq!(
+        player.localize(
+            "welcome",
+            &[LocalizeVariable {
+                key: "name".to_owned(),
+                value: "Ada".to_owned(),
+            }],
+            Some("fallback"),
+        ),
+        Some("Hello, Ada".to_owned())
+    );
+    assert!(player.keep_item_quality(Some(true)));
+    assert!(adjust_sound(
+        9,
+        Some(0.5),
+        None,
+        &[SoundField {
+            name: "delay".to_owned(),
+            value: Some(SoundValue::Number(0.25)),
+        }],
+    ));
+    assert!(stop_sound_by_name("Amb.Bed", Some(42), &[3]));
+
+    let names: Vec<String> = calls.borrow().iter().map(|(m, _)| m.clone()).collect();
+    assert_eq!(
+        names,
+        [
+            "Localize",
+            "KeepItemQuality",
+            "AdjustSound",
+            "StopSoundByName"
+        ]
+    );
+
+    // Input and collision bits + arena console setting.
+    assert_eq!(Buttons::DASH, 1 << 44);
+    assert_eq!(Layers::SKY, 1 << 3);
+    assert_eq!(Layers::NPC_CLIP, 1 << 5);
+    assert!(crate::console::arena()
+        .iter()
+        .any(|s| s.name == "citadel_christmas_broker_enabled" && s.value == "0"));
+
+    // PlayerLanguageChanged dispatches to Mod::player_language_changed.
+    thread_local! {
+        static LANG_SEEN: RefCell<Option<(i32, String)>> = const { RefCell::new(None) };
+    }
+    #[derive(Default)]
+    struct LangMod;
+    impl Mod for LangMod {
+        fn player_language_changed(&mut self, event: &PlayerLanguageChangedEvent) {
+            LANG_SEEN.with(|seen| {
+                *seen.borrow_mut() = Some((event.player.slot(), event.language.clone()));
+            });
+        }
+    }
+    let events = events!(LangMod::default);
+    send(
+        LangMod::default,
+        &events,
+        "PlayerLanguageChanged",
+        &PlayerLanguageChangedEvent {
+            player: Player::of(4),
+            language: "es-419".to_owned(),
+        },
+    );
+    assert_eq!(
+        LANG_SEEN.with(|seen| seen.borrow().clone()),
+        Some((4, "es-419".to_owned()))
+    );
+}

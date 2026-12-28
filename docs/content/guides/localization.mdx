@@ -29,9 +29,10 @@ at runtime, lookups follow the silent fallback chain:
 
 ## Resolving strings in code
 
-Use `t` (TypeScript) or `localize` (Go, TypeScript, Luau, Python) to format
-strings for a player's language, and `onPlayerLanguageChanged` to react if a
-player switches language mid-session.
+Use `t` (TypeScript) or `localize` (Go, TypeScript, Luau, Python, Rust) to format
+strings for a player's language, and `onPlayerLanguageChanged` (or
+`Mod::player_language_changed` in Rust) to react if a player switches language
+mid-session.
 
 <Samples>
 
@@ -123,6 +124,42 @@ func init() {
 }
 
 func main() {}
+```
+
+```rust
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct Localized;
+
+impl Mod for Localized {
+    fn player_language_changed(&mut self, event: &PlayerLanguageChangedEvent) {
+        if let Some(text) = event.player.localize("welcome.heading", &[], Some("Welcome")) {
+            event.player.chat(text);
+        }
+    }
+}
+
+impl OnJoin for Localized {
+    fn player_joined(&mut self, event: &PlayerJoinedEvent) {
+        let player = event.connection.player;
+        let vars = [
+            LocalizeVariable {
+                key: "step".to_owned(),
+                value: "1".to_owned(),
+            },
+            LocalizeVariable {
+                key: "total".to_owned(),
+                value: "3".to_owned(),
+            },
+        ];
+        if let Some(text) = player.localize("welcome.step", &vars, Some("Step 1 of 3")) {
+            player.chat(text);
+        }
+    }
+}
+
+modlock::run!(Localized);
 ```
 
 </Samples>

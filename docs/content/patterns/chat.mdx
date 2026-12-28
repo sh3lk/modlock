@@ -115,6 +115,33 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+use modlock::ui::toast_for;
+
+#[derive(Default)]
+struct Echo;
+
+impl Echo {
+    fn echo(&mut self, player: Player, args: &str) {
+        let text = if args.is_empty() {
+            "Try /echo Good game"
+        } else {
+            args
+        };
+        toast_for(player, text, 3.0);
+    }
+}
+
+impl Mod for Echo {
+    fn start(&mut self, _event: &StartEvent) {
+        command("echo", Self::echo);
+    }
+}
+
+modlock::run!(Echo);
+```
+
 </Samples>
 
 </div>

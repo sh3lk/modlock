@@ -17,13 +17,13 @@
 //! between named points. World text and beams ignore alpha, so the band's
 //! outer ring fakes a fade with a darker color.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::generated::{
-    create_entity, create_particle, create_text, fire_input, remove_entity, show_entity_only_to,
-    Angles, EntityOptions, EntityValue, KeyValue, ParticleOptions, TextAlign, TextOptions,
-    TextVerticalAlign, Vector, WorldObject,
+    create_entity, create_particle, create_text, fire_input, Angles, Entity, EntityOptions,
+    EntityValue, KeyValue, ParticleOptions, TextAlign, TextOptions, TextVerticalAlign, Vector,
 };
+use crate::runtime::later;
 
 /// RaceGateOptions place a gate and choose its look.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,18 +117,27 @@ const BEAM_MATERIAL: &str = "materials/physics/wireframe_basic.vmat";
 /// RACE_GATE_RESOURCES are what a gate draws with, for a mod's precache.
 pub const RACE_GATE_RESOURCES: [&str; 2] = [ANCHOR_PARTICLE, BEAM_MATERIAL];
 
+/// NAME_REST_SECONDS is how long a name waits after its point is removed. The
+/// engine deletes the point after the call, and until then a new beam that
+/// looks up the name could find the old point.
+const NAME_REST_SECONDS: f64 = 1.0;
+
 thread_local! {
-    /// NEXT_POINT numbers the beams' named points, keeping each name unique.
+    /// NEXT_POINT numbers the names made, keeping each one unique.
     static NEXT_POINT: Cell<u64> = const { Cell::new(0) };
+
+    /// FREE_NAMES holds the names of removed points, for new points to take.
+    static FREE_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// RaceGate is a gate standing in the world, which remove takes down.
 #[derive(Debug, Default)]
 pub struct RaceGate {
-    /// objects are the band's texts and the beams' carrier particles.
-    objects: Vec<WorldObject>,
-    /// entities are the beams and their named points.
-    entities: Vec<u32>,
+    /// parts are the band's texts, carrier particles, beams and named points.
+    parts: Vec<Entity>,
+    /// names are the names of the gate's corner points, returned to FREE_NAMES
+    /// after remove.
+    names: Vec<String>,
 }
 
 /// Plane is the gate's plane: its foot, its yaw in radians, and its across.
@@ -184,11 +193,8 @@ impl RaceGate {
 
         // Show the gate to its one viewer, when it has one.
         if let Some(viewer) = options.viewer {
-            for object in &gate.objects {
-                object.show_only_to(&[viewer]);
-            }
-            for entity in &gate.entities {
-                show_entity_only_to(*entity, &[viewer]);
+            for part in &gate.parts {
+                part.show_only_to(&[viewer]);
             }
         }
         gate
@@ -196,11 +202,15 @@ impl RaceGate {
 
     /// remove takes every part of the gate out of the world.
     pub fn remove(&mut self) {
-        for entity in self.entities.drain(..) {
-            remove_entity(entity);
+        for part in self.parts.drain(..).rev() {
+            part.remove();
         }
-        for object in self.objects.drain(..) {
-            object.remove();
+        // Let later gates use the names, once: a second call has none to give.
+        let names = std::mem::take(&mut self.names);
+        if !names.is_empty() {
+            later(NAME_REST_SECONDS, move || {
+                FREE_NAMES.with(|free| free.borrow_mut().extend(names));
+            });
         }
     }
 
@@ -285,7 +295,7 @@ impl RaceGate {
                     vertical_align: Some(TextVerticalAlign::Center),
                     ..TextOptions::default()
                 });
-                self.objects.extend(shown);
+                self.parts.extend(shown.map(Entity::from));
             }
         }
     }
@@ -341,7 +351,7 @@ impl RaceGate {
                 ],
                 ..EntityOptions::default()
             });
-            self.entities.extend(beam);
+            self.parts.extend(beam);
         }
     }
 
@@ -354,16 +364,22 @@ impl RaceGate {
             position,
             ..ParticleOptions::default()
         })?;
-        let Some(host) = carrier.entity().filter(|host| *host != 0) else {
+        let host = carrier.entity;
+        if host == 0 {
             carrier.remove();
             return None;
-        };
-        self.objects.push(carrier);
+        }
+        self.parts.push(Entity::from(carrier));
 
-        // Name the point uniquely past a reload, and set it on the particle.
-        let number = NEXT_POINT.replace(NEXT_POINT.get() + 1);
-        let name = format!("racegate_{host}_{number}");
-        let point = create_entity(&EntityOptions {
+        // Name the point, and set it on the particle. A new name has the
+        // carrier's handle in it, so it stays unique past a reload.
+        let name = FREE_NAMES
+            .with(|free| free.borrow_mut().pop())
+            .unwrap_or_else(|| {
+                let number = NEXT_POINT.replace(NEXT_POINT.get() + 1);
+                format!("racegate_{host}_{number}")
+            });
+        let Some(point) = create_entity(&EntityOptions {
             designer_name: "info_particle_system".to_owned(),
             position,
             key_values: vec![KeyValue {
@@ -371,10 +387,14 @@ impl RaceGate {
                 value: Some(EntityValue::Text(name.clone())),
             }],
             ..EntityOptions::default()
-        })?;
-        self.entities.push(point);
+        }) else {
+            FREE_NAMES.with(|free| free.borrow_mut().push(name));
+            return None;
+        };
+        self.parts.push(point);
+        self.names.push(name.clone());
         let activator = EntityValue::Text("!activator".to_owned());
-        fire_input(point, "SetParent", Some(&activator), Some(host));
+        fire_input(point.entity, "SetParent", Some(&activator), Some(host));
         Some(name)
     }
 }

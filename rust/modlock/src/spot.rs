@@ -254,14 +254,11 @@ impl LoadedSpot {
         });
 
         // Skip an object the game does not create.
-        let entity = world.and_then(WorldObject::entity);
-        let (Some(world), Some(entity)) = (world, entity) else {
-            if let Some(world) = world {
-                world.remove();
-            }
+        let Some(world) = world else {
             log_line(format!("spot: skipped {}", object.model));
             return None;
         };
+        let entity = world.entity;
 
         // Index the placed object by its entity.
         self.entities.insert(entity, self.placed.len());
@@ -284,7 +281,7 @@ impl LoadedSpot {
     pub fn r#move(&mut self, entity: u32, position: Vector, facing: Angles) -> Option<&Placed> {
         let at = *self.entities.get(&entity)?;
         let placed = &mut self.placed[at];
-        if placed.world.r#move(&position, Some(&facing)) {
+        if placed.world.r#move(Some(&position), Some(&facing), None) {
             placed.object.position = position;
             placed.object.facing = facing;
         }

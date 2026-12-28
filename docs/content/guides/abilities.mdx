@@ -168,6 +168,7 @@ both to `false`.
 | Luau       | `player:setAbility({ ability = item, enhanced = true })`                  |
 | Python     | `player.set_ability(modlock.AbilityOptions(ability=item, enhanced=True))` |
 | Go         | `p.SetAbility(&mod.AbilityOptions{Ability: item, Enhanced: new(true)})`   |
+| Rust       | `player.set_ability(&AbilityOptions { ability: item, enhanced: Some(true), ..Default::default() })` |
 
 The call fails when the game has no such version of the item. Most items in the
 first two shop tiers have no corrupted version, and the Christmas items have no
@@ -230,6 +231,40 @@ mod.Command("enhance", func(p mod.Player, item string) {
 		_ = p.Chat("You can't enhance " + item + ".")
 	}
 })
+```
+
+```rust
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct QualityMod;
+
+impl Mod for QualityMod {
+    fn start(&mut self, _event: &StartEvent) {
+        command("enhance", Self::enhance);
+    }
+}
+
+impl OnJoin for QualityMod {
+    fn player_joined(&mut self, event: &PlayerJoinedEvent) {
+        event.connection.player.keep_item_quality(None);
+    }
+}
+
+impl QualityMod {
+    fn enhance(&mut self, player: Player, item: &str) {
+        let ok = player.set_ability(&AbilityOptions {
+            ability: item.to_owned(),
+            enhanced: Some(true),
+            ..Default::default()
+        });
+        if !ok {
+            player.chat(format!("You can't enhance {item}."));
+        }
+    }
+}
+
+modlock::run!(QualityMod);
 ```
 
 </Samples>

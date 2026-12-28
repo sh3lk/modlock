@@ -136,6 +136,28 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+use modlock::ui::toast;
+
+#[derive(Default)]
+struct ParryNotice;
+
+impl Mod for ParryNotice {
+    fn start(&mut self, _event: &StartEvent) {
+        watch_input(Buttons::PARRY);
+    }
+
+    fn input(&mut self, event: &InputEvent) {
+        if event.pressed & Buttons::PARRY != 0 {
+            toast(event.player, "Parry pressed");
+        }
+    }
+}
+
+modlock::run!(ParryNotice);
+```
+
 </Samples>
 
 </div>

@@ -308,6 +308,113 @@ func updateLabel(slot int32, pawn *mod.Pawn, text string, viewers []int32) {
 }
 ```
 
+```rust
+use std::collections::HashMap;
+
+use modlock::prelude::*;
+
+struct Label {
+    entity: Entity,
+    pawn: u32,
+    text: String,
+}
+
+fn update_label(
+    labels: &mut HashMap<i32, Label>,
+    slot: i32,
+    pawn: &Pawn,
+    text: &str,
+    viewers: Option<&[i32]>,
+) {
+    if labels.get(&slot).is_some_and(|label| label.pawn != pawn.entity) {
+        if let Some(old) = labels.remove(&slot) {
+            old.entity.remove();
+        }
+    }
+    match labels.get_mut(&slot) {
+        None => {
+            let height = 96.0;
+            let kv = |key: &str, value: EntityValue| KeyValue {
+                key: key.to_owned(),
+                value: Some(value),
+            };
+            let Some(entity) = create_entity(&EntityOptions {
+                designer_name: "point_worldtext".to_owned(),
+                subclass: String::new(),
+                team: 4,
+                position: Vector {
+                    x: pawn.position.x,
+                    y: pawn.position.y,
+                    z: pawn.position.z + height,
+                },
+                facing: Some(Angles {
+                    pitch: 0.0,
+                    yaw: pawn.eye_angles.yaw,
+                    roll: 90.0,
+                }),
+                key_values: vec![
+                    kv("message", EntityValue::Text(text.to_owned())),
+                    kv("enabled", EntityValue::Boolean(true)),
+                    kv("fullbright", EntityValue::Integer(1)),
+                    kv("font_size", EntityValue::Number(48.0)),
+                    kv("world_units_per_pixel", EntityValue::Number(0.25)),
+                    kv("justify_horizontal", EntityValue::Integer(1)),
+                    kv("justify_vertical", EntityValue::Integer(0)),
+                    kv("reorient_mode", EntityValue::Integer(1)),
+                ],
+                ..Default::default()
+            }) else {
+                return;
+            };
+            fire_input(
+                entity.entity,
+                "SetMessage",
+                Some(&EntityValue::Text(text.to_owned())),
+                None,
+            );
+            fire_input(
+                entity.entity,
+                "SetParent",
+                Some(&EntityValue::Text("!activator".to_owned())),
+                Some(pawn.entity),
+            );
+            // SetLocalOrigin prevents drift if the pawn moved before SetParent ran.
+            fire_input(
+                entity.entity,
+                "SetLocalOrigin",
+                Some(&EntityValue::Vector(Vector {
+                    z: height,
+                    ..Default::default()
+                })),
+                None,
+            );
+            if let Some(players) = viewers {
+                entity.show_only_to(players);
+            }
+            labels.insert(
+                slot,
+                Label {
+                    entity,
+                    pawn: pawn.entity,
+                    text: text.to_owned(),
+                },
+            );
+        }
+        Some(label) if label.text != text => {
+            if fire_input(
+                label.entity.entity,
+                "SetMessage",
+                Some(&EntityValue::Text(text.to_owned())),
+                None,
+            ) {
+                label.text = text.to_owned();
+            }
+        }
+        Some(_) => {}
+    }
+}
+```
+
 </Samples>
 
 </div>

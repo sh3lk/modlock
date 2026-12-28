@@ -13,9 +13,10 @@ impl Buttons {
     pub const JUMP: u64 = 1 << 48;
     /// CROUCH is the crouch key, Ctrl by default.
     pub const CROUCH: u64 = 1 << 2;
-    /// DASH is the dash key, Shift by default.
-    pub const DASH: u64 = 1 << 16;
-    /// USE is the interact key.
+    /// DASH is the dash key, Shift by default (IN_INNATE_1).
+    pub const DASH: u64 = 1 << 44;
+    /// USE is the engine's +use button, which no action in the key settings
+    /// sends. The client answers the interact key, E by default, itself.
     pub const USE: u64 = 1 << 5;
     /// ALT_FIRE is the zoom and alternate fire button, right mouse by default.
     pub const ALT_FIRE: u64 = 1 << 11;
@@ -51,19 +52,26 @@ impl Buttons {
 pub struct Layers;
 
 impl Layers {
-    /// SOLID is the world and solid objects.
+    /// SOLID is the world and solid objects, without clips, the sky or foliage.
     pub const SOLID: u64 = 1 << 0;
     /// HITBOX is the hit boxes of heroes and units.
     pub const HITBOX: u64 = 1 << 1;
     /// TRIGGER is invisible volumes that react to touch.
     pub const TRIGGER: u64 = 1 << 2;
+    /// SKY is the map's sky.
+    pub const SKY: u64 = 1 << 3;
     /// PLAYER_CLIP is walls that only stop heroes.
     pub const PLAYER_CLIP: u64 = 1 << 4;
+    /// NPC_CLIP is walls for units that are not players, and invisible walls.
+    pub const NPC_CLIP: u64 = 1 << 5;
     /// PLAYER is player-controlled heroes.
     pub const PLAYER: u64 = 1 << 18;
     /// NPC is units that are not players.
     pub const NPC: u64 = 1 << 19;
-    /// STATIC_LEVEL is the map's built geometry, foliage included.
+    /// STATIC_LEVEL is every fixed shape of the map. Besides what SOLID finds
+    /// it has foliage and windows, and also the clips and the sky, which stop
+    /// a line in empty air. Exclude SKY, PLAYER_CLIP and NPC_CLIP to leave
+    /// those out.
     pub const STATIC_LEVEL: u64 = 1 << 30;
     /// HERO, TROOPER and BUILDING are those units' bodies.
     pub const HERO: u64 = 1 << 37;

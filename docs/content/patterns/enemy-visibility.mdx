@@ -152,6 +152,41 @@ func init() {
 func main() {}
 ```
 
+```rust
+use std::collections::HashMap;
+
+use modlock::prelude::*;
+
+const STATE: &str = "MODIFIER_STATE_VISIBLE_TO_ENEMY";
+
+#[derive(Default)]
+struct EnemyVisibility {
+    revealed: HashMap<i32, u32>,
+}
+
+impl Mod for EnemyVisibility {
+    fn world(&mut self, _event: &WorldEvent) {
+        self.revealed.clear();
+    }
+
+    fn frame(&mut self, _event: &FrameEvent) {
+        for c in players() {
+            let Some(pawn) = c.player.pawn() else {
+                continue;
+            };
+            if self.revealed.get(&c.player.slot()) == Some(&pawn.entity) {
+                continue;
+            }
+            if hold_modifier_state(pawn.entity, STATE, None) {
+                self.revealed.insert(c.player.slot(), pawn.entity);
+            }
+        }
+    }
+}
+
+modlock::run!(EnemyVisibility::default());
+```
+
 </Samples>
 
 </div>

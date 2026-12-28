@@ -76,6 +76,14 @@ for _, c := range connections {
 }
 ```
 
+```rust
+for c in players() {
+    if c.ready && !c.bot {
+        c.player.chat(&c.name);
+    }
+}
+```
+
 </Samples>
 
 </div>
@@ -287,6 +295,20 @@ bot := &mod.Connection{
 }
 ```
 
+```rust
+let bot = Connection {
+    player: Player::of(3),
+    name: "Sparring partner".to_owned(),
+    ready: true,
+    bot: true,
+    away: false,
+    steam_id: 0,
+    generation: 1,
+    roles: Vec::new(),
+    language: "en".to_owned(),
+};
+```
+
 </Samples>
 
 </div>
@@ -391,6 +413,12 @@ pawn, err := p.Pawn()
 if c != nil && err == nil && pawn != nil {
     _ = p.Chat(fmt.Sprintf("#%d %s: %d HP",
         p.Slot(), c.GetName(), pawn.GetHealth()))
+}
+```
+
+```rust
+if let (Some(c), Some(pawn)) = (player.connection(), player.pawn()) {
+    player.chat(format!("#{} {}: {} HP", player.slot(), c.name, pawn.health));
 }
 ```
 
@@ -661,6 +689,28 @@ spectator := mod.ButtonSpecNext |
     mod.ButtonSpecPrev |
     mod.ButtonSpecMode |
     mod.ButtonSpecToggleTeam
+```
+
+```rust
+let combat = Buttons::ATTACK
+    | Buttons::ALT_FIRE
+    | Buttons::RELOAD
+    | Buttons::MELEE
+    | Buttons::PARRY;
+
+let movement = Buttons::JUMP | Buttons::CROUCH | Buttons::DASH;
+
+let abilities = Buttons::ABILITY1
+    | Buttons::ABILITY2
+    | Buttons::ABILITY3
+    | Buttons::ULTIMATE;
+
+let items = Buttons::ITEM1 | Buttons::ITEM2 | Buttons::ITEM3 | Buttons::ITEM4;
+
+let spectator = Buttons::SPEC_NEXT
+    | Buttons::SPEC_PREV
+    | Buttons::SPEC_MODE
+    | Buttons::SPEC_TOGGLE_TEAM;
 ```
 
 </Samples>

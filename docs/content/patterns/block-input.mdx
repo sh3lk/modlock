@@ -191,6 +191,48 @@ func clearBlocked(p mod.Player) {
 }
 ```
 
+```rust
+use std::collections::HashMap;
+
+use modlock::prelude::*;
+
+#[derive(Default)]
+struct InputBlocker {
+    reasons: HashMap<i32, HashMap<String, u64>>,
+    applied: HashMap<i32, u64>,
+}
+
+impl InputBlocker {
+    fn set_blocked(&mut self, player: Player, reason: &str, mask: u64) {
+        let slot = player.slot();
+        let by_reason = self.reasons.entry(slot).or_default();
+        if mask == 0 {
+            by_reason.remove(reason);
+        } else {
+            by_reason.insert(reason.to_owned(), mask);
+        }
+
+        let total = by_reason.values().copied().fold(0u64, |acc, bits| acc | bits);
+        if self.applied.get(&slot) == Some(&total) {
+            return;
+        }
+        if player.block_input(total) {
+            self.applied.insert(slot, total);
+        }
+    }
+
+    fn clear_blocked(&mut self, player: Player) {
+        let slot = player.slot();
+        self.reasons.remove(&slot);
+        self.applied.remove(&slot);
+        player.block_input(0);
+    }
+}
+
+// Example: block attacks during a freeze without clearing another feature's mask.
+// blocker.set_blocked(player, "freeze", Buttons::ATTACK | Buttons::MELEE);
+```
+
 </Samples>
 
 </div>

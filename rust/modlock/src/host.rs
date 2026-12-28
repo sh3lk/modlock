@@ -95,6 +95,7 @@ fn keeps_pawns(method: &str) -> bool {
             | "EmitSound"
             | "AdjustSound"
             | "StopSound"
+            | "StopSoundByName"
             | "Sound"
             | "SilenceVoice"
             | "SilencePlayerVoice"
@@ -104,13 +105,9 @@ fn keeps_pawns(method: &str) -> bool {
             | "CreateText"
             | "CreateFog"
             | "CreatePickup"
-            | "MoveObject"
-            | "RemoveObject"
-            | "SetObjectHidden"
-            | "ShowObjectToAll"
-            | "ShowObjectOnlyTo"
             | "ShowEntityToAll"
             | "ShowEntityOnlyTo"
+            | "SetEntityHidden"
             | "BlockInput"
             | "BlockPlayerInput"
             | "RemapInput"
@@ -148,6 +145,16 @@ pub fn call<R>(
     result
 }
 
+/// call_keeping calls one Host method whose caller knows it leaves every
+/// player's Pawn intact, such as moving or removing a WorldObject.
+pub(crate) fn call_keeping<R>(
+    method: &str,
+    request: impl FnOnce(&mut Vec<u8>),
+    response: impl FnOnce(&mut Reader) -> Result<R, Error>,
+) -> Option<R> {
+    ask(method, request, response)
+}
+
 /// read calls one Host method the schema marks NO_SIDE_EFFECTS, as call
 /// does, but leaves the revision where it is: the game is the same after it.
 pub(crate) fn read<R>(
@@ -178,10 +185,32 @@ fn ask<R>(
     result
 }
 
+/// field_read returns value, read as kind, or None for a handle that names no
+/// entity (INVALID_HANDLE).
+pub(crate) fn field_read(
+    kind: crate::FieldType,
+    value: Option<crate::FieldValue>,
+) -> Option<crate::FieldValue> {
+    match value {
+        Some(crate::FieldValue::Number(n))
+            if kind == crate::FieldType::Handle && n == crate::entity::INVALID_HANDLE as f64 =>
+        {
+            None
+        }
+        other => other,
+    }
+}
+
 /// send calls one Host method that answers nothing and returns whether it
 /// succeeded.
 pub fn send(method: &str, request: impl FnOnce(&mut Vec<u8>)) -> bool {
     call(method, request, |_| Ok(())).is_some()
+}
+
+/// send_keeping calls one Host method that answers nothing and is known by
+/// its caller to leave every player's Pawn intact.
+pub(crate) fn send_keeping(method: &str, request: impl FnOnce(&mut Vec<u8>)) -> bool {
+    ask(method, request, |_| Ok(())).is_some()
 }
 
 /// enter_event starts a delivery: it counts the event and moves the pawn

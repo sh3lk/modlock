@@ -270,6 +270,14 @@ select [WebAssembly](/languages/typescript#two-runtimes). The synchronous
 
 ## Move computation to a worker
 
+<Only lang="rust">
+
+The Rust crate has no `worker` API (the host runs QuickJS workers only). To
+keep heavy work from stalling a frame in Rust, run it with `task` and call
+`pace` between iterations as shown above.
+
+</Only>
+
 Work that does not read game state, such as decoding a large table or searching
 it, can leave the server's tick altogether. A worker is a script of the mod's
 own, named `*.worker.ts`, in the project's root or in `src/`. The build bundles

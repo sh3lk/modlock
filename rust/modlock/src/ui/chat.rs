@@ -251,6 +251,7 @@ thread_local! {
 /// every player, for as long as the mod runs. Call it in the mod's start, so
 /// the server sends the mod its chat.
 pub fn show_chat_lines(options: ChatLines) {
+    runtime::warn_late("show_chat_lines", runtime::asked_for().map(|a| a.chat));
     CHAT.with(|chat| chat.borrow_mut().shown = Some(options));
     runtime::hook(|hooks| hooks.chat = Some(heard));
     engine::layer(engine::Layer {

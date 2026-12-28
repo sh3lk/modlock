@@ -73,6 +73,8 @@ struct State {
     /// left.
     generations: HashMap<i32, u32>,
     tenures: HashMap<i32, u32>,
+    /// asked holds what the mod asked the host for in Start, once started.
+    asked: Option<StartResult>,
 }
 
 /// FramePhases holds the timing breakdown (microseconds) of the last Frame
@@ -222,6 +224,14 @@ pub fn modifier_event<M: 'static>(
     name: &str,
     handler: impl Fn(&mut M, &ModifierFiredEvent) + 'static,
 ) {
+    let sent = asked_for().map(|asked| {
+        fn bare(s: &str) -> &str {
+            s.strip_prefix("MODIFIER_EVENT_").unwrap_or(s)
+        }
+        let want = bare(name);
+        asked.modifier_events.iter().any(|n| bare(n) == want)
+    });
+    warn_late("modifier_event", sent);
     let erased: Modifier = Rc::new(move |m, event| {
         if let Some(m) = m.downcast_mut::<M>() {
             handler(m, event);
@@ -235,6 +245,22 @@ pub fn modifier_event<M: 'static>(
             .or_default()
             .push(erased)
     });
+}
+
+/// asked_for returns what the mod asked the host for when Start returned, or
+/// None before the mod started.
+pub(crate) fn asked_for() -> Option<StartResult> {
+    STATE.with(|state| state.borrow().asked.clone())
+}
+
+/// warn_late logs that a call to name came after Start without its event
+/// requested, so it will have no effect.
+pub(crate) fn warn_late(name: &str, sent: Option<bool>) {
+    if sent == Some(false) {
+        crate::generated::log_line(format!(
+            "{name} was called after the mod started and has no effect: call it in start"
+        ));
+    }
 }
 
 /// Timer is one scheduled call. Time is the game's, so a paused game holds
@@ -293,6 +319,20 @@ fn schedule<M: 'static>(delay: f64, mut run: impl FnMut(&mut M) -> Option<f64> +
         delay,
         Box::new(move |m| m.downcast_mut::<M>().and_then(&mut run)),
     )
+}
+
+/// later runs run once after seconds for the library itself, whatever the mod is.
+pub(crate) fn later(seconds: f64, run: impl FnOnce() + 'static) {
+    let mut run = Some(run);
+    add(
+        seconds,
+        Box::new(move |_| {
+            if let Some(run) = run.take() {
+                run();
+            }
+            None
+        }),
+    );
 }
 
 /// repeat runs run each seconds for the library itself, whatever the mod is,
@@ -560,6 +600,7 @@ pub(crate) fn deliver<M: Mod + 'static>(
                 wants.modifier_events.push(RESPAWNED.to_owned());
             }
             wants.modifier_events.sort();
+            STATE.with(|state| state.borrow_mut().asked = Some(wants.clone()));
             wants.encode(out);
         }
         "Frame" => {

@@ -213,6 +213,62 @@ func init() {
 func main() {}
 ```
 
+```rust
+use modlock::prelude::*;
+
+const MAX_STEP: f64 = 0.1;
+const SWEEP_TICKS: u64 = 64;
+
+struct Clock {
+    last_time: Option<f64>,
+    last_sweep: u64,
+    remaining: f64,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            last_time: None,
+            last_sweep: 0,
+            remaining: 30.0,
+        }
+    }
+}
+
+impl Clock {
+    fn run_periodic_sweep(&mut self) {}
+}
+
+impl Mod for Clock {
+    fn world(&mut self, _event: &WorldEvent) {
+        self.last_time = None;
+        self.last_sweep = 0;
+    }
+
+    fn frame(&mut self, frame: &FrameEvent) {
+        let dt = self
+            .last_time
+            .map_or(0.0, |prev| (frame.time_seconds - prev).clamp(0.0, MAX_STEP));
+        self.last_time = Some(frame.time_seconds);
+
+        if self.remaining > 0.0 {
+            self.remaining = (self.remaining - dt).max(0.0);
+        }
+
+        // Handle a map restart where the server tick jumps backward.
+        if frame.tick < self.last_sweep {
+            self.last_sweep = frame.tick;
+        }
+        if frame.tick - self.last_sweep >= SWEEP_TICKS {
+            self.last_sweep = frame.tick;
+            self.run_periodic_sweep();
+        }
+    }
+}
+
+modlock::run!(Clock::default());
+```
+
 </Samples>
 
 </div>

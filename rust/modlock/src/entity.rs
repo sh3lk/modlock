@@ -620,7 +620,7 @@ impl<E: Class, K: Keys + Default> Designer<E, K> {
         let mut keys = K::default();
         set(&mut keys);
         keys.append(&mut request.key_values);
-        create_entity(&request).map(E::of)
+        create_entity(&request).map(|created| E::of(created.entity))
     }
 }
 

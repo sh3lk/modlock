@@ -127,6 +127,8 @@ struct View {
     placement: Option<PlacementFollow>,
     /// hud_frame is true while the interface is drawn in the HUD's frame.
     hud_frame: bool,
+    /// over_shop is true while the interface stays up over the stock shop.
+    over_shop: bool,
     /// display is the abilities shown on Tab's rows and the ability bar.
     display: Vec<AbilityRow>,
     /// notices are the toasts showing, oldest first.
@@ -355,6 +357,7 @@ impl Library {
             overlay: None,
             placement: None,
             hud_frame: false,
+            over_shop: false,
             display: Vec::new(),
             notices: Vec::new(),
         });
@@ -704,6 +707,7 @@ fn render(
         } else {
             Frame::Screen
         },
+        over_shop: view.over_shop,
         ability_display: display.to_vec(),
         ..Node::default()
     };
@@ -814,7 +818,7 @@ fn notices(stack: &[Notice]) -> Element {
         horizontal_align: Align::Start,
         vertical_align: Align::End,
         margin: Some(Edges {
-            bottom: 260.0,
+            bottom: 340.0,
             left: 24.0,
             ..Edges::default()
         }),
@@ -1059,6 +1063,15 @@ pub fn ignore_placement(player: Player) -> bool {
 /// interface aligned to the frame's edges lines up with the game's HUD.
 pub fn in_hud_frame(player: Player, on: bool) -> bool {
     change(player, |library, slot| library.view(slot).hud_frame = on)
+}
+
+/// over_shop keeps player's interface visible and clickable while the player
+/// has the stock shop open, in a client that otherwise hides interfaces under
+/// it. It covers the whole interface, so show only what belongs beside the
+/// shop while follow_overlay reports Overlay::Shop. The escape menu and popups
+/// still hide it.
+pub fn over_shop(player: Player, on: bool) -> bool {
+    change(player, |library, slot| library.view(slot).over_shop = on)
 }
 
 /// ability_display shows viewer each row's abilities in place of the ones the

@@ -1709,7 +1709,7 @@ fn a_loaded_spot_places_and_bounces() {
             }
             "Trace" => {
                 let hit = TraceHit {
-                    entity: 102,
+                    entity: 2,
                     ..TraceHit::default()
                 };
                 wire::message(&mut out, 1, &hit);
@@ -1733,12 +1733,9 @@ fn a_loaded_spot_places_and_bounces() {
         .iter()
         .map(|placed| placed.entity)
         .collect();
-    assert_eq!(entities, [101, 102]);
+    assert_eq!(entities, [1, 2]);
     assert_eq!(loaded.spot(), spot);
-    assert_eq!(
-        loaded.at(102).map(|placed| placed.object.bounce),
-        Some(900.0)
-    );
+    assert_eq!(loaded.at(2).map(|placed| placed.object.bounce), Some(900.0));
 
     // A hero standing on the bouncing object is launched; one in the air is
     // not.
@@ -1754,12 +1751,12 @@ fn a_loaded_spot_places_and_bounces() {
     assert!(calls.borrow().iter().any(|call| call == "SetVelocity"));
 
     // Removing the first keeps the second findable, and clear empties it.
-    assert!(loaded.remove(101));
-    assert!(!loaded.remove(101));
-    assert_eq!(loaded.at(102).map(|placed| placed.entity), Some(102));
+    assert!(loaded.remove(1));
+    assert!(!loaded.remove(1));
+    assert_eq!(loaded.at(2).map(|placed| placed.entity), Some(2));
     assert_eq!(loaded.objects().len(), 1);
     loaded.clear();
-    assert!(loaded.objects().is_empty() && loaded.at(102).is_none());
+    assert!(loaded.objects().is_empty() && loaded.at(2).is_none());
 }
 
 /// A hit is replayed through the game's damage, on the head when it was a
@@ -1985,7 +1982,7 @@ fn a_builder_drops_and_undoes() {
     assert_eq!(preview.facing.map(|facing| facing.yaw), Some(45.0));
     assert_eq!((preview.solid, preview.glow), (None, Some(true)));
     dropper.frame(&[]);
-    assert_eq!((called("CreateModel"), called("MoveObject")), (1, 1));
+    assert_eq!((called("CreateModel"), called("MoveEntity")), (1, 1));
 
     // Fire drops the object as a solid model, and the mode hears of it once.
     dropper.select(player, 1);
@@ -2066,11 +2063,9 @@ fn a_race_gate_stands_and_comes_down() {
     assert_eq!(first.color, Some(0x1470_7aff));
 
     // Every part is shown to the one viewer, and removed with the gate.
-    assert_eq!(called("ShowObjectOnlyTo") + called("ShowOnlyTo"), 44);
-    assert_eq!(called("ShowEntityOnlyTo"), 16);
+    assert_eq!(called("ShowEntityOnlyTo"), 60);
     gate.remove();
-    assert_eq!(called("RemoveEntity"), 16);
-    assert_eq!(called("RemoveObject") + called("Remove"), 44);
+    assert_eq!(called("RemoveEntity"), 60);
 }
 
 /// Started holds the service calls the mod started: each call's method and
@@ -2684,4 +2679,255 @@ fn the_interface_names_hide_no_set() {
     use crate::ui::*;
     crate::host::fake::answer(|_, _| Ok(Vec::new()));
     assert!(crate::console::citadel_trooper_gold_reward().set(40));
+}
+
+/// Custom animation tracks hold endpoints and ease through asymmetric keys,
+/// and play_model_animation skips blank names and checks host acceptance.
+#[test]
+fn animation_track_and_play_model_animation() {
+    use crate::wire;
+    use crate::{animation_track, play_model_animation, AnimationMode, WorldObject};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    let sample = animation_track(&[(-35.0, -4.0), (0.0, 0.0), (20.0, 8.0)]);
+    let got: Vec<f64> = [-40.0, -17.5, 0.0, 5.0, 10.0, 25.0]
+        .into_iter()
+        .map(sample)
+        .collect();
+    assert_eq!(got, [-4.0, -2.0, 0.0, 1.25, 4.0, 8.0]);
+    assert_eq!(animation_track(&[(1.0, 42.0)])(2.0), 42.0);
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let alive = Rc::new(Cell::new(true));
+    let seen = calls.clone();
+    let live = alive.clone();
+    crate::host::fake::answer(move |method, data| {
+        seen.borrow_mut().push(method.to_owned());
+        let mut r = wire::Reader::new(data);
+        let (mut entity, mut input) = (0u32, String::new());
+        while let Some((number, kind)) = r.field().unwrap() {
+            match number {
+                1 => entity = r.uint32(kind).unwrap(),
+                2 => input = r.string(kind).unwrap(),
+                _ => r.skip(kind).unwrap(),
+            }
+        }
+        assert_eq!(entity, 7);
+        assert_eq!(input, "SetAnimationLooping");
+        let mut out = Vec::new();
+        wire::bool(&mut out, 1, live.get());
+        Ok(out)
+    });
+    let model = WorldObject { entity: 7 };
+    assert!(!play_model_animation(model, " ", AnimationMode::Loop));
+    assert!(play_model_animation(model, "helm", AnimationMode::Loop));
+    alive.set(false);
+    assert!(!play_model_animation(model, "helm", AnimationMode::Loop));
+    assert_eq!(*calls.borrow(), ["FireInput", "FireInput"]);
+}
+
+/// A removed race gate returns its corner point names to the pool after a
+/// rest delay, and removing it twice does not return them twice.
+#[test]
+fn race_gate_reuses_removed_point_names_after_delay() {
+    use crate::racegate::{RaceGate, RaceGateOptions};
+    use crate::wire::{self, Message};
+    use crate::Vector;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashSet;
+    use std::rc::Rc;
+
+    let points: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let handle = Rc::new(Cell::new(1u32));
+    let seen = points.clone();
+    let next = handle.clone();
+    crate::host::fake::answer(move |method, data| {
+        let mut out = Vec::new();
+        match method {
+            "CreateEntity" => {
+                let options = crate::EntityOptions::decode(data).unwrap();
+                for kv in options.key_values {
+                    if kv.key == "targetname" {
+                        if let Some(crate::EntityValue::Text(name)) = kv.value {
+                            seen.borrow_mut().push(name);
+                        }
+                    }
+                }
+                let id = next.get();
+                next.set(id + 1);
+                wire::uint32(&mut out, 1, id);
+            }
+            "CreateParticle" | "CreateText" => {
+                let id = next.get();
+                next.set(id + 1);
+                wire::uint32(&mut out, 1, id);
+            }
+            _ => {}
+        }
+        Ok(out)
+    });
+
+    let events = events!(Idle::default);
+    let advance = |seconds: f64| {
+        crate::tests::send(Idle::default, &events, "Frame", &crate::tests::at(seconds));
+    };
+    let stand = |points: &Rc<RefCell<Vec<String>>>| {
+        points.borrow_mut().clear();
+        let gate = RaceGate::stand(&RaceGateOptions::at(Vector::default(), 0.0));
+        let mut names = points.borrow().clone();
+        names.sort();
+        (gate, names)
+    };
+
+    advance(0.0);
+    let (mut first, first_names) = stand(&points);
+    assert_eq!(first_names.iter().collect::<HashSet<_>>().len(), 8);
+
+    // Right after removal, the names are resting so a new gate makes fresh ones.
+    first.remove();
+    let (_second, second_names) = stand(&points);
+    let both: HashSet<_> = first_names.iter().chain(&second_names).collect();
+    assert_eq!(both.len(), 16);
+
+    // After the rest delay, the names are reused once; a second remove is a no-op.
+    first.remove();
+    advance(2.0);
+    let (_third, third_names) = stand(&points);
+    assert_eq!(third_names, first_names);
+    let (_fourth, fourth_names) = stand(&points);
+    let used: HashSet<_> = second_names
+        .iter()
+        .chain(&third_names)
+        .chain(&fourth_names)
+        .collect();
+    assert_eq!(used.len(), 24);
+}
+
+/// Cast skips away members until they return and leaves a HeroPick::Free
+/// member to pick their own hero while still respawning them after death.
+#[test]
+fn cast_skips_away_members_and_respects_free_hero() {
+    use crate::wire;
+    use crate::{Cast, Connection, HeroPick, Pawn, Player, PlayersChangedEvent, Want};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    let heroes: Rc<RefCell<HashMap<i32, Pawn>>> = Rc::new(RefCell::new(HashMap::new()));
+    let asked: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let h = heroes.clone();
+    let a = asked.clone();
+    crate::host::fake::answer(move |method, data| {
+        let mut out = Vec::new();
+        match method {
+            "Pawn" => {
+                let mut r = wire::Reader::new(data);
+                let mut slot = 0i32;
+                while let Some((number, kind)) = r.field().unwrap() {
+                    if number == 1 {
+                        slot = r.int32(kind).unwrap();
+                    } else {
+                        r.skip(kind).unwrap();
+                    }
+                }
+                if let Some(pawn) = h.borrow().get(&slot) {
+                    wire::message(&mut out, 1, pawn);
+                }
+            }
+            "Pawns" => {
+                for pawn in h.borrow().values() {
+                    wire::message(&mut out, 1, pawn);
+                }
+            }
+            "SelectHero" | "Respawn" => {
+                a.borrow_mut().push(method.to_owned());
+            }
+            _ => {}
+        }
+        Ok(out)
+    });
+
+    let events = events!(Idle::default);
+    let report = |players: Vec<Connection>| {
+        crate::tests::send(
+            Idle::default,
+            &events,
+            "PlayersChanged",
+            &PlayersChangedEvent { players },
+        );
+    };
+    let mut cast: Cast<Player> = Cast::new(crate::Bots::Skip);
+    let mut frame = |now: f64| {
+        asked.borrow_mut().clear();
+        crate::tests::send(Idle::default, &events, "Frame", &crate::tests::at(now));
+        cast.frame(
+            now,
+            |c| c.player,
+            |_, _| {},
+            |_| Want {
+                hero: Some(HeroPick::Free),
+                respawn: Some(3.0),
+                ..Default::default()
+            },
+        );
+        asked.borrow().clone()
+    };
+
+    // A free hero on a team without a hero is never auto-picked.
+    let grace = Connection {
+        player: Player::of(5),
+        name: "Grace".to_owned(),
+        ready: true,
+        generation: 1,
+        ..Default::default()
+    };
+    heroes.borrow_mut().insert(
+        5,
+        Pawn {
+            hero: 0,
+            team: 2,
+            health: 0,
+            ..Default::default()
+        },
+    );
+    report(vec![grace.clone()]);
+    for seconds in [100.0, 104.0, 120.0] {
+        assert!(frame(seconds).is_empty());
+    }
+
+    // Once she picks a hero and falls, Cast respawns her after the delay.
+    heroes.borrow_mut().insert(
+        5,
+        Pawn {
+            hero: 9,
+            team: 2,
+            health: 600,
+            ..Default::default()
+        },
+    );
+    assert!(frame(121.0).is_empty());
+    heroes.borrow_mut().get_mut(&5).unwrap().health = 0;
+    assert!(frame(122.0).is_empty());
+    assert_eq!(frame(125.0), ["Respawn"]);
+
+    // While away, Cast does not ask for a hero or respawn even if wanted.
+    report(vec![Connection {
+        ready: false,
+        away: true,
+        ..grace
+    }]);
+    let mut strict: Cast<Player> = Cast::new(crate::Bots::Skip);
+    asked.borrow_mut().clear();
+    strict.frame(
+        130.0,
+        |c| c.player,
+        |_, _| {},
+        |_| Want {
+            hero: Some(HeroPick::Id(6)),
+            team: Some(2),
+            ..Default::default()
+        },
+    );
+    assert!(asked.borrow().is_empty());
 }
