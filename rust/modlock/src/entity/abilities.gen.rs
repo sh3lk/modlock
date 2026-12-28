@@ -6066,12 +6066,6 @@ impl CCitadel_Item_ShadowStep {
 
 class!(CCitadel_Item_ShadowStrike: CCitadel_Item);
 
-impl CCitadel_Item_ShadowStrike {
-    pub fn m_tAttackWindowStart(self) -> Field<f32> {
-        self.field("m_tAttackWindowStart")
-    }
-}
-
 class!(CCitadel_Item_SingleTargetStun: CCitadel_Item);
 
 class!(CCitadel_Item_TechCleave: CCitadel_Item);

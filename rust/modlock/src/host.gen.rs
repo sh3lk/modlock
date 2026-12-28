@@ -1747,7 +1747,8 @@ pub struct Ability {
     /// it.
     pub entity: u32,
     /// upgrades holds the bought tiers: bit 0 unlocks it and bits 1 to 3 are
-    /// its upgrades.
+    /// its upgrades. An item's quality is stored here too; read it from
+    /// enhanced and corrupted, since a game update can move its bits.
     pub upgrades: u32,
     /// charges is the charges the ability holds.
     pub charges: i32,
@@ -1766,6 +1767,12 @@ pub struct Ability {
     pub recharge_end: f32,
     /// imbues names the abilities an imbuing item strengthens.
     pub imbues: Vec<String>,
+    /// enhanced is true for an enhanced item, as Street Brawl gives. It is false
+    /// for an ability that is not an item.
+    pub enhanced: bool,
+    /// corrupted is true for a corrupted item, as the Broker sells. An item can
+    /// be enhanced and corrupted at once, and a standard item is neither.
+    pub corrupted: bool,
 }
 
 impl Message for Ability {
@@ -1806,6 +1813,12 @@ impl Message for Ability {
         for v in &self.imbues {
             wire::string(out, 12, v);
         }
+        if self.enhanced {
+            wire::bool(out, 13, self.enhanced);
+        }
+        if self.corrupted {
+            wire::bool(out, 14, self.corrupted);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -1825,6 +1838,8 @@ impl Message for Ability {
                 10 => message.recharge_start = r.float(kind)?,
                 11 => message.recharge_end = r.float(kind)?,
                 12 => message.imbues.push(r.string(kind)?),
+                13 => message.enhanced = r.bool(kind)?,
+                14 => message.corrupted = r.bool(kind)?,
                 _ => r.skip(kind)?,
             }
         }
@@ -1858,6 +1873,15 @@ pub struct AbilityOptions {
     /// keeps its end time (adjust with cooldown_end). Persists on this hero's
     /// ability until the mod stops, the hero changes, or the ability is replaced.
     pub cooldown: Option<f32>,
+    /// enhanced makes an item enhanced, or takes that away when false. The item
+    /// keeps its other upgrades. The call fails for an ability that is not an
+    /// item, and for an item the game has no enhanced version of.
+    pub enhanced: Option<bool>,
+    /// corrupted makes an item corrupted, with the bonuses and the penalty the
+    /// game gives it this match, or takes that away when false. The call fails
+    /// for an ability that is not an item, and for an item the game has no
+    /// corrupted version of, such as most items of the first two tiers.
+    pub corrupted: Option<bool>,
 }
 
 impl Message for AbilityOptions {
@@ -1883,6 +1907,12 @@ impl Message for AbilityOptions {
         if let Some(v) = self.cooldown {
             wire::float(out, 8, v);
         }
+        if let Some(v) = self.enhanced {
+            wire::bool(out, 9, v);
+        }
+        if let Some(v) = self.corrupted {
+            wire::bool(out, 10, v);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -1897,6 +1927,8 @@ impl Message for AbilityOptions {
                 6 => message.recharge_end = Some(r.float(kind)?),
                 7 => message.max_charges = Some(r.int32(kind)?),
                 8 => message.cooldown = Some(r.float(kind)?),
+                9 => message.enhanced = Some(r.bool(kind)?),
+                10 => message.corrupted = Some(r.bool(kind)?),
                 _ => r.skip(kind)?,
             }
         }
@@ -3153,6 +3185,115 @@ impl Message for ParryEvent {
     }
 }
 
+/// SoundValue is the value of a sound's public field. The field's sound stack
+/// declares which kind it takes; a player's game skips a value of another kind.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SoundValue {
+    /// Flag is a yes or no, such as for position_force_from_input.
+    Flag(bool),
+    /// Number is a number, such as for delay, in seconds.
+    Number(f32),
+    /// Name is a name the game looks up, such as an attachment on the entity.
+    /// A field of free text, such as line_text, cannot be sent.
+    Name(String),
+    /// Position is a point or an offset in the world, such as for position.
+    Position(Vector),
+}
+
+impl SoundValue {
+    /// encode appends the SoundValue to out.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Flag(v) => wire::bool(out, 1, *v),
+            Self::Number(v) => wire::float(out, 2, *v),
+            Self::Name(v) => wire::string(out, 3, v),
+            Self::Position(v) => wire::message(out, 4, v),
+        }
+    }
+
+    /// decode returns the SoundValue in data, or None when data holds no case.
+    pub fn decode(data: &[u8]) -> Result<Option<Self>, wire::Error> {
+        let mut value = None;
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => value = Some(Self::Flag(r.bool(kind)?)),
+                2 => value = Some(Self::Number(r.float(kind)?)),
+                3 => value = Some(Self::Name(r.string(kind)?)),
+                4 => value = Some(Self::Position(Vector::decode(r.bytes(kind)?)?)),
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(value)
+    }
+}
+
+/// SoundField sets one public field of a sound.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoundField {
+    /// name is the field's name without "public.", such as vsnd_selection_index.
+    pub name: String,
+    /// value is the field's new value.
+    pub value: Option<SoundValue>,
+}
+
+impl Message for SoundField {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.name.is_empty() {
+            wire::string(out, 1, &self.name);
+        }
+        if let Some(v) = &self.value {
+            wire::nested(out, 2, |out| v.encode(out));
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.name = r.string(kind)?,
+                2 => message.value = SoundValue::decode(r.bytes(kind)?)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// SoundEntity sets a public field that holds an entity.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoundEntity {
+    /// name is the field's name without "public.", such as owner_entity_index.
+    pub name: String,
+    /// entity is the entity's handle.
+    pub entity: u32,
+}
+
+impl Message for SoundEntity {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.name.is_empty() {
+            wire::string(out, 1, &self.name);
+        }
+        if self.entity != 0 {
+            wire::uint32(out, 2, self.entity);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.name = r.string(kind)?,
+                2 => message.entity = r.uint32(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
 /// SoundOptions shape one sound; the zero value plays it to every player as
 /// the game made it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3164,6 +3305,11 @@ pub struct SoundOptions {
     /// listeners are the player slots that hear the sound; empty means every
     /// player.
     pub listeners: Vec<i32>,
+    /// fields set public fields of the sound's stack, the script that plays it.
+    /// The game ignores a field the stack does not read.
+    pub fields: Vec<SoundField>,
+    /// entities set the public fields that hold an entity.
+    pub entities: Vec<SoundEntity>,
 }
 
 impl Message for SoundOptions {
@@ -3175,6 +3321,12 @@ impl Message for SoundOptions {
             wire::float(out, 2, v);
         }
         wire::packed(out, 3, &self.listeners, |out, v| wire::raw::int32(out, *v));
+        for v in &self.fields {
+            wire::message(out, 4, v);
+        }
+        for v in &self.entities {
+            wire::message(out, 5, v);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -3185,6 +3337,8 @@ impl Message for SoundOptions {
                 1 => message.volume = Some(r.float(kind)?),
                 2 => message.pitch = Some(r.float(kind)?),
                 3 => r.repeated(kind, wire::VARINT, &mut message.listeners, |r, kind| Ok(r.int32(kind)?))?,
+                4 => message.fields.push(SoundField::decode(r.bytes(kind)?)?),
+                5 => message.entities.push(SoundEntity::decode(r.bytes(kind)?)?),
                 _ => r.skip(kind)?,
             }
         }
@@ -3609,6 +3763,40 @@ impl EntityValue {
             }
         }
         Ok(value)
+    }
+}
+
+/// LocalizeVariable binds one {name} or {s:name} placeholder in a localized
+/// template string.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LocalizeVariable {
+    /// key is the placeholder name without braces.
+    pub key: String,
+    /// value is the replacement text.
+    pub value: String,
+}
+
+impl Message for LocalizeVariable {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if !self.key.is_empty() {
+            wire::string(out, 1, &self.key);
+        }
+        if !self.value.is_empty() {
+            wire::string(out, 2, &self.value);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.key = r.string(kind)?,
+                2 => message.value = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
     }
 }
 
@@ -5668,6 +5856,9 @@ pub struct Connection {
     /// away is true while the player's client is disconnected and the server
     /// holds their seat for them to return.
     pub away: bool,
+    /// language is the player's normalized BCP-47 language tag (such as "en",
+    /// "es", "es-419", or "ja"), defaulting to "en".
+    pub language: String,
 }
 
 impl Message for Connection {
@@ -5694,6 +5885,9 @@ impl Message for Connection {
         if self.away {
             wire::bool(out, 8, self.away);
         }
+        if !self.language.is_empty() {
+            wire::string(out, 9, &self.language);
+        }
     }
 
     fn decode(data: &[u8]) -> Result<Self, wire::Error> {
@@ -5709,6 +5903,42 @@ impl Message for Connection {
                 6 => message.generation = r.uint32(kind)?,
                 7 => r.repeated(kind, wire::VARINT, &mut message.roles, |r, kind| Ok(ModRole::from_i32(r.int32(kind)?)))?,
                 8 => message.away = r.bool(kind)?,
+                9 => message.language = r.string(kind)?,
+                _ => r.skip(kind)?,
+            }
+        }
+        Ok(message)
+    }
+}
+
+/// PlayerLanguageChangedEvent reports a player's effective language changing
+/// mid-session, such as when their client reports its language or they select
+/// a manual override.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayerLanguageChangedEvent {
+    /// player is the player's server slot.
+    pub player: Player,
+    /// language is the player's new normalized BCP-47 language tag.
+    pub language: String,
+}
+
+impl Message for PlayerLanguageChangedEvent {
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.player.slot() != 0 {
+            wire::int32(out, 1, self.player.slot());
+        }
+        if !self.language.is_empty() {
+            wire::string(out, 2, &self.language);
+        }
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, wire::Error> {
+        let mut message = Self::default();
+        let mut r = wire::Reader::new(data);
+        while let Some((number, kind)) = r.field()? {
+            match number {
+                1 => message.player = Player::of(r.int32(kind)?),
+                2 => message.language = r.string(kind)?,
                 _ => r.skip(kind)?,
             }
         }
@@ -6847,6 +7077,11 @@ pub struct Node {
     /// screen's size, the HUD's frame and the bounds of each measured node: once
     /// when the root starts to follow, then each time one of them changes.
     pub follows_placement: bool,
+    /// over_shop keeps the mod's interface visible and clickable while the
+    /// player has the stock shop open, on the root only. A renderer that hides
+    /// mod interfaces under the shop leaves this one showing; the escape menu
+    /// and popups still hide it.
+    pub over_shop: bool,
     /// bindings set parts of a layout node's layout, which keeps the fonts, art
     /// and localized strings its author drew: each binding names a panel by its
     /// id within the layout, and the renderer sets only what the binding sets.
@@ -7026,6 +7261,9 @@ impl Message for Node {
         if self.follows_placement {
             wire::bool(out, 52, self.follows_placement);
         }
+        if self.over_shop {
+            wire::bool(out, 57, self.over_shop);
+        }
         for v in &self.bindings {
             wire::message(out, 54, v);
         }
@@ -7093,6 +7331,7 @@ impl Message for Node {
                 50 => message.measure = r.string(kind)?,
                 51 => message.frame = Frame::from_i32(r.int32(kind)?),
                 52 => message.follows_placement = r.bool(kind)?,
+                57 => message.over_shop = r.bool(kind)?,
                 54 => message.bindings.push(Binding::decode(r.bytes(kind)?)?),
                 55 => message.list = Some(Box::new(List::decode(r.bytes(kind)?)?)),
                 _ => r.skip(kind)?,
@@ -10819,6 +11058,39 @@ impl Player {
         })
     }
 
+    /// localize resolves a translation key from the mod's optional locales/*.json
+    /// catalog for the player's effective language (exact -> base -> en ->
+    /// fallback) with {name} and {s:name} placeholder interpolation.
+    pub fn localize(self, key: impl AsRef<str>, variables: &[LocalizeVariable], fallback: Option<&str>) -> Option<String> {
+        host::read(
+            "Localize",
+            |out| {
+                if self.slot() != 0 {
+                    wire::int32(out, 1, self.slot());
+                }
+                if !key.as_ref().is_empty() {
+                    wire::string(out, 2, key.as_ref());
+                }
+                for v in variables {
+                    wire::message(out, 3, v);
+                }
+                if let Some(v) = fallback {
+                    wire::string(out, 4, v);
+                }
+            },
+            |r| {
+                let mut result: String = Default::default();
+                while let Some((number, kind)) = r.field()? {
+                    match number {
+                        1 => result = r.string(kind)?,
+                        _ => r.skip(kind)?,
+                    }
+                }
+                Ok(result)
+            },
+        )
+    }
+
     /// handoff replaces the handoff state for the player, such as the
     /// panels their HUD shows. It lasts only through a reload of the mod in the
     /// same game, in memory, as the game's does, and ends early when the player
@@ -10859,7 +11131,10 @@ impl Player {
     /// select_hero assigns a hero to the player on team 2 or 3 and returns its
     /// Pawn.hero ID (the hero spawns on a later frame). If the player is mid-swap
     /// via the game's Change Hero UI, calls during the ~5-second transition fail
-    /// so the player's pick takes precedence.
+    /// so the player's pick takes precedence. It also fails when the game refuses
+    /// the hero, such as one another player has while
+    /// citadel_allow_duplicate_heroes is off, and the player keeps their hero and
+    /// team.
     pub fn select_hero(self, hero: &SelectHero, team: i32) -> Option<u32> {
         host::call(
             "SelectHero",
@@ -11043,7 +11318,7 @@ impl Player {
     }
 
     /// respawn revives the player's dead hero. A pawn with hero 0 has no hero to
-    /// revive; the call fails until SelectHero gives it one.
+    /// revive; the call fails until SelectHero gives it one and that hero loads.
     pub fn respawn(self) -> bool {
         host::send("Respawn", |out| {
             if self.slot() != 0 {
@@ -11151,7 +11426,8 @@ impl Player {
     }
 
     /// set_ability changes the upgrades, charges or timers of one of the hero's
-    /// abilities. An omitted option stays as it is.
+    /// abilities, or the quality of one of its items. An omitted option stays as
+    /// it is.
     pub fn set_ability(self, options: &AbilityOptions) -> bool {
         host::send("SetAbility", |out| {
             if self.slot() != 0 {
@@ -11197,6 +11473,23 @@ impl Player {
             }
             if let Some(v) = source {
                 wire::uint32(out, 4, v);
+            }
+        })
+    }
+
+    /// keep_item_quality keeps the quality of the player's items when the shop
+    /// builds them into a bigger one: an item bought with an enhanced or a
+    /// corrupted component is enhanced or corrupted too, where the game has that
+    /// version of it. Without this the game sells the bigger item standard. It
+    /// lasts through deaths and hero changes until it is released, the player
+    /// leaves or the mod stops.
+    pub fn keep_item_quality(self, active: Option<bool>) -> bool {
+        host::send("KeepItemQuality", |out| {
+            if self.slot() != 0 {
+                wire::int32(out, 1, self.slot());
+            }
+            if let Some(v) = active {
+                wire::bool(out, 2, v);
             }
         })
     }
@@ -11432,7 +11725,13 @@ impl Player {
     }
 
     /// reset_hero rebuilds the player's hero as it first spawned, without items,
-    /// ability upgrades, levels or ability points, holding souls.
+    /// ability upgrades, levels or ability points, holding souls. The game does
+    /// not count its starting gold, citadel_player_starting_gold, toward a level.
+    /// When souls is at least the starting gold, the hero gets the level of a
+    /// stock hero with that net worth. When it is less, souls count in full, and
+    /// the hero's net worth reads souls plus the starting gold. The game pays a
+    /// new hero its starting gold after the hero's first frame, on top of a reset
+    /// made in that frame, so reset a new hero only once it holds the gold.
     pub fn reset_hero(self, souls: i32) -> bool {
         host::send("ResetHero", |out| {
             if self.slot() != 0 {
@@ -11735,51 +12034,47 @@ impl Player {
     }
 }
 
-/// WorldObject is one object the mod placed in the world.
+/// Entity is one entity in the world, by its entity handle. Any live entity
+/// can be moved and pushed; the mod hides, shows and removes only its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct WorldObject {
-    /// id identifies the object among the mod's objects.
-    pub id: u32,
+pub struct Entity {
+    /// entity is the entity's handle, as traces and damage events report it.
+    pub entity: u32,
 }
 
-impl WorldObject {
-    /// r#move places the object at position, turning it to facing. The
-    /// physics step pulls a solid model to its new place over one tick, so a
-    /// model moved each frame strikes physics props such as the Hideout ball
-    /// with its speed instead of passing through them.
-    pub fn r#move(self, position: &Vector, facing: Option<&Angles>) -> bool {
-        host::send("MoveObject", |out| {
-            if self.id != 0 {
-                wire::uint32(out, 1, self.id);
-            }
-            if *position != Vector::default() {
-                wire::message(out, 2, position);
-            }
-            if let Some(v) = facing {
-                wire::message(out, 3, v);
-            }
-        })
+impl Entity {
+    /// remove takes an entity the mod created out of the world without
+    /// rewards, whichever call created it. It reports false when the entity was
+    /// already gone.
+    pub fn remove(self) -> bool {
+        host::call(
+            "RemoveEntity",
+            |out| {
+                if self.entity != 0 {
+                    wire::uint32(out, 1, self.entity);
+                }
+            },
+            |r| {
+                let mut result: bool = false;
+                while let Some((number, kind)) = r.field()? {
+                    match number {
+                        1 => result = r.bool(kind)?,
+                        _ => r.skip(kind)?,
+                    }
+                }
+                Ok(result)
+            },
+        ).unwrap_or(false)
     }
 
-    /// set_text replaces a text object's words.
-    pub fn set_text(self, text: impl AsRef<str>) -> bool {
-        host::send("SetText", |out| {
-            if self.id != 0 {
-                wire::uint32(out, 1, self.id);
-            }
-            if !text.as_ref().is_empty() {
-                wire::string(out, 2, text.as_ref());
-            }
-        })
-    }
-
-    /// set_hidden hides the object from one player or shows it again.
-    /// Other players still see it. A player who leaves sees every object when
-    /// they return.
+    /// set_hidden hides an entity the mod created from one player or shows
+    /// it again. Other players still see it. The rule covers the entities
+    /// parented to it too. A player who leaves sees every entity when they
+    /// return.
     pub fn set_hidden(self, player: Player, hidden: bool) -> bool {
-        host::send("SetObjectHidden", |out| {
-            if self.id != 0 {
-                wire::uint32(out, 1, self.id);
+        host::send("SetEntityHidden", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
             }
             if player.slot() != 0 {
                 wire::int32(out, 2, player.slot());
@@ -11790,73 +12085,302 @@ impl WorldObject {
         })
     }
 
-    /// show_only_to sends the object only to the players with the listed
-    /// server slots; every other client drops it, or never receives it when the
-    /// call follows its creation in the same frame. With no players no client
-    /// receives it. The list replaces any earlier one and follows the object
-    /// when its entity changes. A player who leaves is taken off every list, so
-    /// whoever joins in their slot does not receive the object. A removed object
-    /// reaches no client while the engine retires its entity.
+    /// show_only_to sends an entity the mod created only to the players with
+    /// the listed server slots; every other client drops it, or never receives
+    /// it when the call follows its creation in the same frame. With no players
+    /// no client receives it. The list replaces any earlier one. A player who
+    /// leaves is taken off every list, so whoever joins in their slot does not
+    /// receive the entity. The rule covers the entities parented to it too, and
+    /// an entity created with TransmitAlways. A removed entity keeps its rule
+    /// while the engine retires it.
     pub fn show_only_to(self, players: &[i32]) -> bool {
-        host::send("ShowObjectOnlyTo", |out| {
-            if self.id != 0 {
-                wire::uint32(out, 1, self.id);
+        host::send("ShowEntityOnlyTo", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
             }
             wire::packed(out, 2, players, |out, v| wire::raw::int32(out, *v));
         })
     }
 
-    /// show_to_all sends the object to every player again, undoing
-    /// ShowObjectOnlyTo.
+    /// show_to_all sends an entity the mod created to every player the game
+    /// would send it to again, undoing ShowEntityOnlyTo.
     pub fn show_to_all(self) -> bool {
-        host::send("ShowObjectToAll", |out| {
-            if self.id != 0 {
-                wire::uint32(out, 1, self.id);
+        host::send("ShowEntityToAll", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
             }
         })
     }
 
-    /// remove takes the object out of the world.
+    /// r#move places any live entity, such as a projectile, and replaces its
+    /// facing and motion when given. Without a position it leaves the entity
+    /// where it is, so a velocity alone steers a body the physics simulates, such
+    /// as a prop_physics, which carries the motion on against the world. It fails
+    /// once the entity is gone. A unit from SpawnNpc moves without the teleport
+    /// that would reset its animation, and its velocity drives its walk, so a
+    /// mode can steer its units every frame. The physics step pulls a solid model
+    /// from CreateModel to its new place over one tick, so a model moved each
+    /// frame strikes physics props such as the Hideout ball with its speed
+    /// instead of passing through them.
+    pub fn r#move(self, position: Option<&Vector>, facing: Option<&Angles>, velocity: Option<&Vector>) -> bool {
+        host::send("MoveEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if let Some(v) = position {
+                wire::message(out, 2, v);
+            }
+            if let Some(v) = facing {
+                wire::message(out, 3, v);
+            }
+            if let Some(v) = velocity {
+                wire::message(out, 4, v);
+            }
+        })
+    }
+
+    /// push adds a velocity and an angular velocity to any entity. On a
+    /// body the physics simulates, such as a prop_physics, it acts like an
+    /// impulse that the simulation carries on.
+    pub fn push(self, velocity: &Vector, spin: Option<&Vector>) -> bool {
+        host::send("PushEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if *velocity != Vector::default() {
+                wire::message(out, 2, velocity);
+            }
+            if let Some(v) = spin {
+                wire::message(out, 3, v);
+            }
+        })
+    }
+}
+
+/// WorldObject is one model, text, particle effect or fog box the mod placed
+/// in the world.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct WorldObject {
+    /// entity is the entity's handle, as traces and damage events report it.
+    pub entity: u32,
+}
+
+impl From<WorldObject> for Entity {
+    fn from(value: WorldObject) -> Self {
+        Self { entity: value.entity }
+    }
+}
+
+impl WorldObject {
+    /// set_text replaces a text object's words.
+    pub fn set_text(self, text: impl AsRef<str>) -> bool {
+        host::send_keeping("SetText", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if !text.as_ref().is_empty() {
+                wire::string(out, 2, text.as_ref());
+            }
+        })
+    }
+
+    /// remove takes an entity the mod created out of the world without
+    /// rewards, whichever call created it. It reports false when the entity was
+    /// already gone.
     pub fn remove(self) -> bool {
-        host::send("RemoveObject", |out| {
-            if self.id != 0 {
-                wire::uint32(out, 1, self.id);
-            }
-        })
-    }
-
-    /// entity returns the entity handle of a model or particle, as traces
-    /// report it and particle anchors take it.
-    pub fn entity(self) -> Option<u32> {
-        host::read(
-            "ObjectEntity",
+        host::call_keeping(
+            "RemoveEntity",
             |out| {
-                if self.id != 0 {
-                    wire::uint32(out, 1, self.id);
+                if self.entity != 0 {
+                    wire::uint32(out, 1, self.entity);
                 }
             },
             |r| {
-                let mut result: u32 = Default::default();
+                let mut result: bool = false;
                 while let Some((number, kind)) = r.field()? {
                     match number {
-                        1 => result = r.uint32(kind)?,
+                        1 => result = r.bool(kind)?,
                         _ => r.skip(kind)?,
                     }
                 }
                 Ok(result)
             },
-        )
+        ).unwrap_or(false)
+    }
+
+    /// set_hidden hides an entity the mod created from one player or shows
+    /// it again. Other players still see it. The rule covers the entities
+    /// parented to it too. A player who leaves sees every entity when they
+    /// return.
+    pub fn set_hidden(self, player: Player, hidden: bool) -> bool {
+        host::send_keeping("SetEntityHidden", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if player.slot() != 0 {
+                wire::int32(out, 2, player.slot());
+            }
+            if hidden {
+                wire::bool(out, 3, hidden);
+            }
+        })
+    }
+
+    /// show_only_to sends an entity the mod created only to the players with
+    /// the listed server slots; every other client drops it, or never receives
+    /// it when the call follows its creation in the same frame. With no players
+    /// no client receives it. The list replaces any earlier one. A player who
+    /// leaves is taken off every list, so whoever joins in their slot does not
+    /// receive the entity. The rule covers the entities parented to it too, and
+    /// an entity created with TransmitAlways. A removed entity keeps its rule
+    /// while the engine retires it.
+    pub fn show_only_to(self, players: &[i32]) -> bool {
+        host::send_keeping("ShowEntityOnlyTo", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            wire::packed(out, 2, players, |out, v| wire::raw::int32(out, *v));
+        })
+    }
+
+    /// show_to_all sends an entity the mod created to every player the game
+    /// would send it to again, undoing ShowEntityOnlyTo.
+    pub fn show_to_all(self) -> bool {
+        host::send_keeping("ShowEntityToAll", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+        })
+    }
+
+    /// r#move places any live entity, such as a projectile, and replaces its
+    /// facing and motion when given. Without a position it leaves the entity
+    /// where it is, so a velocity alone steers a body the physics simulates, such
+    /// as a prop_physics, which carries the motion on against the world. It fails
+    /// once the entity is gone. A unit from SpawnNpc moves without the teleport
+    /// that would reset its animation, and its velocity drives its walk, so a
+    /// mode can steer its units every frame. The physics step pulls a solid model
+    /// from CreateModel to its new place over one tick, so a model moved each
+    /// frame strikes physics props such as the Hideout ball with its speed
+    /// instead of passing through them.
+    pub fn r#move(self, position: Option<&Vector>, facing: Option<&Angles>, velocity: Option<&Vector>) -> bool {
+        host::send_keeping("MoveEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if let Some(v) = position {
+                wire::message(out, 2, v);
+            }
+            if let Some(v) = facing {
+                wire::message(out, 3, v);
+            }
+            if let Some(v) = velocity {
+                wire::message(out, 4, v);
+            }
+        })
+    }
+
+    /// push adds a velocity and an angular velocity to any entity. On a
+    /// body the physics simulates, such as a prop_physics, it acts like an
+    /// impulse that the simulation carries on.
+    pub fn push(self, velocity: &Vector, spin: Option<&Vector>) -> bool {
+        host::send_keeping("PushEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if *velocity != Vector::default() {
+                wire::message(out, 2, velocity);
+            }
+            if let Some(v) = spin {
+                wire::message(out, 3, v);
+            }
+        })
     }
 }
 
 /// Npc is one unit the mod spawned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Npc {
-    /// entity is the unit's entity handle, as damage events report it.
+    /// entity is the entity's handle, as traces and damage events report it.
     pub entity: u32,
 }
 
+impl From<Npc> for Entity {
+    fn from(value: Npc) -> Self {
+        Self { entity: value.entity }
+    }
+}
+
 impl Npc {
+    /// remove takes an entity the mod created out of the world without
+    /// rewards, whichever call created it. It reports false when the entity was
+    /// already gone.
+    pub fn remove(self) -> bool {
+        host::call(
+            "RemoveEntity",
+            |out| {
+                if self.entity != 0 {
+                    wire::uint32(out, 1, self.entity);
+                }
+            },
+            |r| {
+                let mut result: bool = false;
+                while let Some((number, kind)) = r.field()? {
+                    match number {
+                        1 => result = r.bool(kind)?,
+                        _ => r.skip(kind)?,
+                    }
+                }
+                Ok(result)
+            },
+        ).unwrap_or(false)
+    }
+
+    /// set_hidden hides an entity the mod created from one player or shows
+    /// it again. Other players still see it. The rule covers the entities
+    /// parented to it too. A player who leaves sees every entity when they
+    /// return.
+    pub fn set_hidden(self, player: Player, hidden: bool) -> bool {
+        host::send("SetEntityHidden", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if player.slot() != 0 {
+                wire::int32(out, 2, player.slot());
+            }
+            if hidden {
+                wire::bool(out, 3, hidden);
+            }
+        })
+    }
+
+    /// show_only_to sends an entity the mod created only to the players with
+    /// the listed server slots; every other client drops it, or never receives
+    /// it when the call follows its creation in the same frame. With no players
+    /// no client receives it. The list replaces any earlier one. A player who
+    /// leaves is taken off every list, so whoever joins in their slot does not
+    /// receive the entity. The rule covers the entities parented to it too, and
+    /// an entity created with TransmitAlways. A removed entity keeps its rule
+    /// while the engine retires it.
+    pub fn show_only_to(self, players: &[i32]) -> bool {
+        host::send("ShowEntityOnlyTo", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            wire::packed(out, 2, players, |out, v| wire::raw::int32(out, *v));
+        })
+    }
+
+    /// show_to_all sends an entity the mod created to every player the game
+    /// would send it to again, undoing ShowEntityOnlyTo.
+    pub fn show_to_all(self) -> bool {
+        host::send("ShowEntityToAll", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+        })
+    }
+
     /// read returns the unit's state, or nothing once it is gone.
     pub fn read(self) -> Option<NpcState> {
         host::read(
@@ -11877,40 +12401,6 @@ impl Npc {
                 Ok(result)
             },
         ).flatten()
-    }
-
-    /// r#move places the unit and sets its velocity, which drives its walk
-    /// animation. It sets the pose without a teleport, which would reset the
-    /// unit's animation, so a mode can steer its units every frame. It reports
-    /// false once the unit is gone.
-    pub fn r#move(self, position: &Vector, facing: Option<&Angles>, velocity: Option<&Vector>) -> bool {
-        host::call(
-            "MoveNpc",
-            |out| {
-                if self.entity != 0 {
-                    wire::uint32(out, 1, self.entity);
-                }
-                if *position != Vector::default() {
-                    wire::message(out, 2, position);
-                }
-                if let Some(v) = facing {
-                    wire::message(out, 3, v);
-                }
-                if let Some(v) = velocity {
-                    wire::message(out, 4, v);
-                }
-            },
-            |r| {
-                let mut result: bool = false;
-                while let Some((number, kind)) = r.field()? {
-                    match number {
-                        1 => result = r.bool(kind)?,
-                        _ => r.skip(kind)?,
-                    }
-                }
-                Ok(result)
-            },
-        ).unwrap_or(false)
     }
 
     /// set_health sets the unit's health, and its maximum when given. It
@@ -11942,11 +12432,71 @@ impl Npc {
         ).unwrap_or(false)
     }
 
-    /// remove takes a unit the mod spawned out of the world without rewards.
-    /// It reports false when the unit was already gone.
+    /// r#move places any live entity, such as a projectile, and replaces its
+    /// facing and motion when given. Without a position it leaves the entity
+    /// where it is, so a velocity alone steers a body the physics simulates, such
+    /// as a prop_physics, which carries the motion on against the world. It fails
+    /// once the entity is gone. A unit from SpawnNpc moves without the teleport
+    /// that would reset its animation, and its velocity drives its walk, so a
+    /// mode can steer its units every frame. The physics step pulls a solid model
+    /// from CreateModel to its new place over one tick, so a model moved each
+    /// frame strikes physics props such as the Hideout ball with its speed
+    /// instead of passing through them.
+    pub fn r#move(self, position: Option<&Vector>, facing: Option<&Angles>, velocity: Option<&Vector>) -> bool {
+        host::send("MoveEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if let Some(v) = position {
+                wire::message(out, 2, v);
+            }
+            if let Some(v) = facing {
+                wire::message(out, 3, v);
+            }
+            if let Some(v) = velocity {
+                wire::message(out, 4, v);
+            }
+        })
+    }
+
+    /// push adds a velocity and an angular velocity to any entity. On a
+    /// body the physics simulates, such as a prop_physics, it acts like an
+    /// impulse that the simulation carries on.
+    pub fn push(self, velocity: &Vector, spin: Option<&Vector>) -> bool {
+        host::send("PushEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if *velocity != Vector::default() {
+                wire::message(out, 2, velocity);
+            }
+            if let Some(v) = spin {
+                wire::message(out, 3, v);
+            }
+        })
+    }
+}
+
+/// Pickup is one pickup the mod placed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Pickup {
+    /// entity is the entity's handle, as traces and damage events report it.
+    pub entity: u32,
+}
+
+impl From<Pickup> for Entity {
+    fn from(value: Pickup) -> Self {
+        Self { entity: value.entity }
+    }
+}
+
+impl Pickup {
+    /// remove takes an entity the mod created out of the world without
+    /// rewards, whichever call created it. It reports false when the entity was
+    /// already gone.
     pub fn remove(self) -> bool {
         host::call(
-            "RemoveNpc",
+            "RemoveEntity",
             |out| {
                 if self.entity != 0 {
                     wire::uint32(out, 1, self.entity);
@@ -11964,16 +12514,52 @@ impl Npc {
             },
         ).unwrap_or(false)
     }
-}
 
-/// Pickup is one pickup the mod placed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Pickup {
-    /// entity is the pickup's entity handle.
-    pub entity: u32,
-}
+    /// set_hidden hides an entity the mod created from one player or shows
+    /// it again. Other players still see it. The rule covers the entities
+    /// parented to it too. A player who leaves sees every entity when they
+    /// return.
+    pub fn set_hidden(self, player: Player, hidden: bool) -> bool {
+        host::send("SetEntityHidden", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if player.slot() != 0 {
+                wire::int32(out, 2, player.slot());
+            }
+            if hidden {
+                wire::bool(out, 3, hidden);
+            }
+        })
+    }
 
-impl Pickup {
+    /// show_only_to sends an entity the mod created only to the players with
+    /// the listed server slots; every other client drops it, or never receives
+    /// it when the call follows its creation in the same frame. With no players
+    /// no client receives it. The list replaces any earlier one. A player who
+    /// leaves is taken off every list, so whoever joins in their slot does not
+    /// receive the entity. The rule covers the entities parented to it too, and
+    /// an entity created with TransmitAlways. A removed entity keeps its rule
+    /// while the engine retires it.
+    pub fn show_only_to(self, players: &[i32]) -> bool {
+        host::send("ShowEntityOnlyTo", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            wire::packed(out, 2, players, |out, v| wire::raw::int32(out, *v));
+        })
+    }
+
+    /// show_to_all sends an entity the mod created to every player the game
+    /// would send it to again, undoing ShowEntityOnlyTo.
+    pub fn show_to_all(self) -> bool {
+        host::send("ShowEntityToAll", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+        })
+    }
+
     /// present reports whether the pickup still lies in the world,
     /// uncollected.
     pub fn present(self) -> bool {
@@ -11997,27 +12583,48 @@ impl Pickup {
         ).unwrap_or(false)
     }
 
-    /// remove takes the pickup out of the world. It reports false when a
-    /// player had collected it.
-    pub fn remove(self) -> bool {
-        host::call(
-            "RemovePickup",
-            |out| {
-                if self.entity != 0 {
-                    wire::uint32(out, 1, self.entity);
-                }
-            },
-            |r| {
-                let mut result: bool = false;
-                while let Some((number, kind)) = r.field()? {
-                    match number {
-                        1 => result = r.bool(kind)?,
-                        _ => r.skip(kind)?,
-                    }
-                }
-                Ok(result)
-            },
-        ).unwrap_or(false)
+    /// r#move places any live entity, such as a projectile, and replaces its
+    /// facing and motion when given. Without a position it leaves the entity
+    /// where it is, so a velocity alone steers a body the physics simulates, such
+    /// as a prop_physics, which carries the motion on against the world. It fails
+    /// once the entity is gone. A unit from SpawnNpc moves without the teleport
+    /// that would reset its animation, and its velocity drives its walk, so a
+    /// mode can steer its units every frame. The physics step pulls a solid model
+    /// from CreateModel to its new place over one tick, so a model moved each
+    /// frame strikes physics props such as the Hideout ball with its speed
+    /// instead of passing through them.
+    pub fn r#move(self, position: Option<&Vector>, facing: Option<&Angles>, velocity: Option<&Vector>) -> bool {
+        host::send("MoveEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if let Some(v) = position {
+                wire::message(out, 2, v);
+            }
+            if let Some(v) = facing {
+                wire::message(out, 3, v);
+            }
+            if let Some(v) = velocity {
+                wire::message(out, 4, v);
+            }
+        })
+    }
+
+    /// push adds a velocity and an angular velocity to any entity. On a
+    /// body the physics simulates, such as a prop_physics, it acts like an
+    /// impulse that the simulation carries on.
+    pub fn push(self, velocity: &Vector, spin: Option<&Vector>) -> bool {
+        host::send("PushEntity", |out| {
+            if self.entity != 0 {
+                wire::uint32(out, 1, self.entity);
+            }
+            if *velocity != Vector::default() {
+                wire::message(out, 2, velocity);
+            }
+            if let Some(v) = spin {
+                wire::message(out, 3, v);
+            }
+        })
     }
 }
 
@@ -12032,9 +12639,10 @@ pub fn log_line(message: impl AsRef<str>) -> bool {
 
 /// server_command runs one line at the server console, as if typed there. A
 /// line that sets a variable may set a development-only or cheat-protected
-/// one. A line that reaches the engine's controls for files, logging, the
-/// network or the process, or stores a command to run later, is refused with
-/// the name of the command.
+/// one, and a line may run a cheat command while sv_cheats is off, as it is
+/// when the server starts. A line that reaches the engine's controls for
+/// files, logging, the network or the process, or stores a command to run
+/// later, is refused with the name of the command.
 pub fn server_command(command: impl AsRef<str>) -> bool {
     host::send("ServerCommand", |out| {
         if !command.as_ref().is_empty() {
@@ -12242,9 +12850,11 @@ pub fn hide_cues(rules: &[CueRule]) -> bool {
 /// citadel_gamerules entity reads. The parts of an entity's model that its
 /// body component holds read through the entity too: CGameSceneNode, and for
 /// a model entity CSkeletonInstance and CModelState, such as the uint64
-/// m_MeshGroupMask of CModelState that chooses which mesh groups draw.
+/// m_MeshGroupMask of CModelState that chooses which mesh groups draw. The
+/// libraries answer no value for a handle that names no entity, which the
+/// host sends as 4294967295.
 pub fn read_field(entity: u32, class_name: impl AsRef<str>, field: impl AsRef<str>, r#type: FieldType) -> Option<FieldValue> {
-    host::read(
+    host::field_read(r#type, host::read(
         "ReadField",
         |out| {
             if entity != 0 {
@@ -12270,7 +12880,7 @@ pub fn read_field(entity: u32, class_name: impl AsRef<str>, field: impl AsRef<st
             }
             Ok(result)
         },
-    ).flatten()
+    ).flatten())
 }
 
 /// read_modifier_field reads one schema field of a modifier the entity holds,
@@ -12278,9 +12888,9 @@ pub fn read_field(entity: u32, class_name: impl AsRef<str>, field: impl AsRef<st
 /// pawn holding modifier_citadel_orbit_camera. The answer holds no value
 /// while the entity lacks the modifier. The host cannot check the modifier's
 /// class, so a wrong class reads the wrong bytes, though never past readable
-/// memory.
+/// memory. A handle that names no entity answers no value, as in ReadField.
 pub fn read_modifier_field(entity: u32, modifier: impl AsRef<str>, class_name: impl AsRef<str>, field: impl AsRef<str>, r#type: FieldType) -> Option<FieldValue> {
-    host::read(
+    host::field_read(r#type, host::read(
         "ReadModifierField",
         |out| {
             if entity != 0 {
@@ -12309,7 +12919,7 @@ pub fn read_modifier_field(entity: u32, modifier: impl AsRef<str>, class_name: i
             }
             Ok(result)
         },
-    ).flatten()
+    ).flatten())
 }
 
 /// write_field updates a schema field on a live entity and networks the
@@ -12341,7 +12951,8 @@ pub fn write_field(entity: u32, class_name: impl AsRef<str>, field: impl AsRef<s
 
 /// read_field_list reads a field that holds a list, such as the m_vecBannedHeroes
 /// of CCitadelGameRules. The type is the type of one element: a number, a
-/// handle, a boolean or a vector. A list of structures cannot be read.
+/// handle, a boolean or a vector. A list of structures cannot be read. A
+/// handle that names no entity keeps its place in the list as 4294967295.
 pub fn read_field_list(entity: u32, class_name: impl AsRef<str>, field: impl AsRef<str>, r#type: FieldType) -> Vec<FieldValue> {
     host::read(
         "ReadFieldList",
@@ -12575,7 +13186,7 @@ pub fn create_model(options: &ModelOptions) -> Option<WorldObject> {
             let mut result: WorldObject = Default::default();
             while let Some((number, kind)) = r.field()? {
                 match number {
-                    1 => result = WorldObject { id: r.uint32(kind)? },
+                    1 => result = WorldObject { entity: r.uint32(kind)? },
                     _ => r.skip(kind)?,
                 }
             }
@@ -12595,7 +13206,7 @@ pub fn create_text(options: &TextOptions) -> Option<WorldObject> {
             let mut result: WorldObject = Default::default();
             while let Some((number, kind)) = r.field()? {
                 match number {
-                    1 => result = WorldObject { id: r.uint32(kind)? },
+                    1 => result = WorldObject { entity: r.uint32(kind)? },
                     _ => r.skip(kind)?,
                 }
             }
@@ -12617,7 +13228,7 @@ pub fn create_particle(options: &ParticleOptions) -> Option<WorldObject> {
             let mut result: WorldObject = Default::default();
             while let Some((number, kind)) = r.field()? {
                 match number {
-                    1 => result = WorldObject { id: r.uint32(kind)? },
+                    1 => result = WorldObject { entity: r.uint32(kind)? },
                     _ => r.skip(kind)?,
                 }
             }
@@ -12638,7 +13249,7 @@ pub fn create_fog(options: &FogOptions) -> Option<WorldObject> {
             let mut result: WorldObject = Default::default();
             while let Some((number, kind)) = r.field()? {
                 match number {
-                    1 => result = WorldObject { id: r.uint32(kind)? },
+                    1 => result = WorldObject { entity: r.uint32(kind)? },
                     _ => r.skip(kind)?,
                 }
             }
@@ -12785,17 +13396,17 @@ pub fn start_service_call(service: impl AsRef<str>, method: impl AsRef<str>, pay
 /// a class that runs console lines or loads scripts or entities past a mod's
 /// checks, such as point_servercommand, and key values that name a console
 /// line or a script, such as vscripts.
-pub fn create_entity(options: &EntityOptions) -> Option<u32> {
+pub fn create_entity(options: &EntityOptions) -> Option<Entity> {
     host::call(
         "CreateEntity",
         |out| {
             options.encode(out);
         },
         |r| {
-            let mut result: u32 = Default::default();
+            let mut result: Entity = Default::default();
             while let Some((number, kind)) = r.field()? {
                 match number {
-                    1 => result = r.uint32(kind)?,
+                    1 => result = Entity { entity: r.uint32(kind)? },
                     _ => r.skip(kind)?,
                 }
             }
@@ -12837,57 +13448,6 @@ pub fn fire_input(entity: u32, input: impl AsRef<str>, value: Option<&EntityValu
             Ok(result)
         },
     ).unwrap_or(false)
-}
-
-/// remove_entity takes an entity the mod created out of the world without
-/// rewards. It reports false when the entity was already gone.
-pub fn remove_entity(entity: u32) -> bool {
-    host::call(
-        "RemoveEntity",
-        |out| {
-            if entity != 0 {
-                wire::uint32(out, 1, entity);
-            }
-        },
-        |r| {
-            let mut result: bool = false;
-            while let Some((number, kind)) = r.field()? {
-                match number {
-                    1 => result = r.bool(kind)?,
-                    _ => r.skip(kind)?,
-                }
-            }
-            Ok(result)
-        },
-    ).unwrap_or(false)
-}
-
-/// show_entity_only_to sends an entity the mod created only to the players with
-/// the listed server slots; every other client drops it, or never receives
-/// it when the call follows its creation in the same frame. With no players
-/// no client receives it. The list replaces any earlier one. A player who
-/// leaves is taken off every list, so whoever joins in their slot does not
-/// receive the entity. The rule holds for an entity created with
-/// TransmitAlways too, but not for entities parented to it, which need their
-/// own call. Removing the entity, the world ending or the mod stopping drops
-/// the rule.
-pub fn show_entity_only_to(entity: u32, players: &[i32]) -> bool {
-    host::send("ShowEntityOnlyTo", |out| {
-        if entity != 0 {
-            wire::uint32(out, 1, entity);
-        }
-        wire::packed(out, 2, players, |out, v| wire::raw::int32(out, *v));
-    })
-}
-
-/// show_entity_to_all sends an entity the mod created to every player the game
-/// would send it to again, undoing ShowEntityOnlyTo.
-pub fn show_entity_to_all(entity: u32) -> bool {
-    host::send("ShowEntityToAll", |out| {
-        if entity != 0 {
-            wire::uint32(out, 1, entity);
-        }
-    })
 }
 
 /// spawn_npc adds a unit that is not a player, such as a trooper, as
@@ -13121,44 +13681,6 @@ pub fn start_rift(position: &Vector) -> bool {
     })
 }
 
-/// move_entity places any entity, such as a projectile, and replaces its
-/// facing and motion when given. Without a position it leaves the entity
-/// where it is, so a velocity alone steers a body the physics simulates, such
-/// as a prop_physics, which carries the motion on against the world.
-pub fn move_entity(entity: u32, position: Option<&Vector>, facing: Option<&Angles>, velocity: Option<&Vector>) -> bool {
-    host::send("MoveEntity", |out| {
-        if entity != 0 {
-            wire::uint32(out, 1, entity);
-        }
-        if let Some(v) = position {
-            wire::message(out, 2, v);
-        }
-        if let Some(v) = facing {
-            wire::message(out, 3, v);
-        }
-        if let Some(v) = velocity {
-            wire::message(out, 4, v);
-        }
-    })
-}
-
-/// push_entity adds a velocity and an angular velocity to any entity. On a
-/// body the physics simulates, such as a prop_physics, it acts like an
-/// impulse that the simulation carries on.
-pub fn push_entity(entity: u32, velocity: &Vector, spin: Option<&Vector>) -> bool {
-    host::send("PushEntity", |out| {
-        if entity != 0 {
-            wire::uint32(out, 1, entity);
-        }
-        if *velocity != Vector::default() {
-            wire::message(out, 2, velocity);
-        }
-        if let Some(v) = spin {
-            wire::message(out, 3, v);
-        }
-    })
-}
-
 /// emit_sound plays one game sound on any entity, such as a projectile, and
 /// returns its ID. Volume and pitch scale the sound, and listeners limit who
 /// hears it.
@@ -13189,9 +13711,9 @@ pub fn emit_sound(entity: u32, sound: impl AsRef<str>, options: Option<&SoundOpt
     )
 }
 
-/// adjust_sound changes the volume or pitch of a sound Sound or EmitSound
-/// started, while it plays.
-pub fn adjust_sound(id: u32, volume: Option<f32>, pitch: Option<f32>) -> bool {
+/// adjust_sound changes the volume, pitch or fields of a sound Sound or
+/// EmitSound started, while it plays.
+pub fn adjust_sound(id: u32, volume: Option<f32>, pitch: Option<f32>, fields: &[SoundField]) -> bool {
     host::send("AdjustSound", |out| {
         if id != 0 {
             wire::uint32(out, 1, id);
@@ -13201,6 +13723,9 @@ pub fn adjust_sound(id: u32, volume: Option<f32>, pitch: Option<f32>) -> bool {
         }
         if let Some(v) = pitch {
             wire::float(out, 3, v);
+        }
+        for v in fields {
+            wire::message(out, 4, v);
         }
     })
 }
@@ -13212,6 +13737,20 @@ pub fn stop_sound(id: u32) -> bool {
         if id != 0 {
             wire::uint32(out, 1, id);
         }
+    })
+}
+
+/// stop_sound_by_name stops every playing instance of a named sound event on the
+/// listed players' clients, including client-started map sounds.
+pub fn stop_sound_by_name(sound: impl AsRef<str>, entity: Option<u32>, listeners: &[i32]) -> bool {
+    host::send("StopSoundByName", |out| {
+        if !sound.as_ref().is_empty() {
+            wire::string(out, 1, sound.as_ref());
+        }
+        if let Some(v) = entity {
+            wire::uint32(out, 2, v);
+        }
+        wire::packed(out, 3, listeners, |out, v| wire::raw::int32(out, *v));
     })
 }
 
@@ -13313,6 +13852,10 @@ pub trait Mod {
     /// whenever a player joins, finishes joining, goes away, returns or leaves,
     /// so a mod lists players without a call.
     fn players_changed(&mut self, event: &PlayersChangedEvent) {}
+
+    /// player_language_changed reports a player's effective language changing
+    /// mid-session.
+    fn player_language_changed(&mut self, event: &PlayerLanguageChangedEvent) {}
 }
 
 /// OnChat asks for a Chat event for each chat line.
@@ -13528,6 +14071,7 @@ pub fn serve_mod<M: Mod + ?Sized>(handlers: &mut M, method: &str, request: &[u8]
         "Landed" => handlers.landed(&LandedEvent::decode(request)?),
         "SettingChanged" => handlers.setting_changed(&SettingChangedEvent::decode(request)?),
         "PlayersChanged" => handlers.players_changed(&PlayersChangedEvent::decode(request)?),
+        "PlayerLanguageChanged" => handlers.player_language_changed(&PlayerLanguageChangedEvent::decode(request)?),
         _ => return Ok(false),
     }
     Ok(true)
@@ -13912,6 +14456,9 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "LevelEvent" => LevelEvent::decode(data).map(|m| m.encode(&mut out)),
         "MeleeEvent" => MeleeEvent::decode(data).map(|m| m.encode(&mut out)),
         "ParryEvent" => ParryEvent::decode(data).map(|m| m.encode(&mut out)),
+        "SoundValue" => SoundValue::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
+        "SoundField" => SoundField::decode(data).map(|m| m.encode(&mut out)),
+        "SoundEntity" => SoundEntity::decode(data).map(|m| m.encode(&mut out)),
         "SoundOptions" => SoundOptions::decode(data).map(|m| m.encode(&mut out)),
         "ScreenTiming" => ScreenTiming::decode(data).map(|m| m.encode(&mut out)),
         "CueRule" => CueRule::decode(data).map(|m| m.encode(&mut out)),
@@ -13922,6 +14469,7 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "EntityOptions" => EntityOptions::decode(data).map(|m| m.encode(&mut out)),
         "KeyValue" => KeyValue::decode(data).map(|m| m.encode(&mut out)),
         "EntityValue" => EntityValue::decode(data).map(|m| if let Some(m) = m { m.encode(&mut out) }),
+        "LocalizeVariable" => LocalizeVariable::decode(data).map(|m| m.encode(&mut out)),
         "InputEvent" => InputEvent::decode(data).map(|m| m.encode(&mut out)),
         "RiftState" => RiftState::decode(data).map(|m| m.encode(&mut out)),
         "ControllerInfo" => ControllerInfo::decode(data).map(|m| m.encode(&mut out)),
@@ -13962,6 +14510,7 @@ pub(crate) fn round_trip(name: &str, data: &[u8]) -> Option<Result<Vec<u8>, wire
         "PlayerLeftEvent" => PlayerLeftEvent::decode(data).map(|m| m.encode(&mut out)),
         "PlayersResponse" => PlayersResponse::decode(data).map(|m| m.encode(&mut out)),
         "Connection" => Connection::decode(data).map(|m| m.encode(&mut out)),
+        "PlayerLanguageChangedEvent" => PlayerLanguageChangedEvent::decode(data).map(|m| m.encode(&mut out)),
         "PlayerPawn" => PlayerPawn::decode(data).map(|m| m.encode(&mut out)),
         "Pawn" => Pawn::decode(data).map(|m| m.encode(&mut out)),
         "PlayerScore" => PlayerScore::decode(data).map(|m| m.encode(&mut out)),

@@ -399,7 +399,7 @@ func (w *rustWriter) writeStruct(m *message) error {
 	for _, f := range m.fields {
 		// A slot the sender left out is slot 0, which a player holds.
 		if f != w.omitted[m] && f.oneof == nil && w.nobody(f) {
-			w.line(2, "message.%s = %s;", rustIdent(f.name), classOf(f).rustKnown("0"))
+			w.line(2, "message.%s = %s;", rustIdent(f.name), f.holds().rustKnown("0"))
 		}
 	}
 	w.line(2, "let mut r = wire::Reader::new(data);")
@@ -617,7 +617,7 @@ func (w *rustWriter) packs(f *field) bool {
 
 // base returns the Rust type that holds one value of a field.
 func (w *rustWriter) base(f *field) string {
-	if c := classOf(f); c != nil {
+	if c := f.holds(); c != nil {
 		return c.name
 	}
 	switch {
@@ -658,7 +658,7 @@ func (w *rustWriter) optional(f *field) bool {
 // The library holds such a field as an Option, so a mod cannot take nobody
 // for a player.
 func (w *rustWriter) nobody(f *field) bool {
-	c := classOf(f)
+	c := f.holds()
 	return c != nil && c.interned && strings.Contains(f.doc, "-1")
 }
 
@@ -704,7 +704,7 @@ func (w *rustWriter) text(f *field) bool {
 // v is a value for a Copy type and a reference for any other.
 func (w *rustWriter) one(f *field, v string) string {
 	switch {
-	case classOf(f) != nil:
+	case f.holds() != nil:
 		return fmt.Sprintf("wire::%s(out, %d, %s),", rustKinds[f.kind].name, f.number, w.key(f, v))
 	case f.enum != nil:
 		return fmt.Sprintf("wire::int32(out, %d, %s as i32),", f.number, v)
@@ -721,8 +721,9 @@ func (w *rustWriter) one(f *field, v string) string {
 // key returns the expression that reads the key of v, a value of the class f
 // holds, as f's type: a field may carry a slot as a uint32.
 func (w *rustWriter) key(f *field, v string) string {
-	c := classOf(f)
-	if typ := rustKinds[f.kind].typ; rustKeys[c.goType] != typ {
+	c := f.holds()
+	k := c.keyed()
+	if typ := rustKinds[f.kind].typ; rustKeys[k.goType] != typ {
 		return c.rustRead(v) + " as " + typ
 	}
 	return c.rustRead(v)
@@ -737,8 +738,8 @@ func statement(arm string) string {
 // value the receiver assumes.
 func (w *rustWriter) present(f *field, v string) string {
 	switch {
-	case classOf(f) != nil:
-		return classOf(f).rustRead(v) + " != 0"
+	case f.holds() != nil:
+		return f.holds().rustRead(v) + " != 0"
 	case f.enum != nil:
 		return v + " as i32 != 0"
 	}
@@ -772,7 +773,7 @@ func (w *rustWriter) encode(f *field, place string, argument, boxed bool) []stri
 	}
 	switch {
 	case !argument && w.nobody(f):
-		slot := classOf(f).rustRead("v")
+		slot := f.holds().rustRead("v")
 		return []string{
 			fmt.Sprintf("match %s {", place),
 			fmt.Sprintf("    Some(v) if %s == 0 => {}", slot),
@@ -813,12 +814,14 @@ func (w *rustWriter) encode(f *field, place string, argument, boxed bool) []stri
 func (w *rustWriter) value(f *field) (string, error) {
 	kind, ok := rustKinds[f.kind]
 	switch {
-	case classOf(f) != nil:
+	case f.holds() != nil:
 		key := fmt.Sprintf("r.%s(kind)?", kind.name)
-		if c := classOf(f); rustKeys[c.goType] != kind.typ {
-			key += " as " + rustKeys[c.goType]
+		c := f.holds()
+		k := c.keyed()
+		if rustKeys[k.goType] != kind.typ {
+			key += " as " + rustKeys[k.goType]
 		}
-		return classOf(f).rustMake(key), nil
+		return c.rustMake(key), nil
 	case f.enum != nil:
 		return fmt.Sprintf("%s::from_i32(r.int32(kind)?)", rustType(f.enum.name)), nil
 	case f.message != nil:
@@ -841,7 +844,7 @@ func (w *rustWriter) decode(m *message, f *field, place string) (string, error) 
 	union := f.message != nil && f.message.isUnion()
 	switch {
 	case f.oneof == nil && w.nobody(f) && place != "result":
-		return fmt.Sprintf("%s = %s", place, classOf(f).rustKnown("r.int32(kind)?")), nil
+		return fmt.Sprintf("%s = %s", place, f.holds().rustKnown("r.int32(kind)?")), nil
 	case f.oneof != nil && union:
 		return "", fmt.Errorf("the case %s holds a message that is itself a union", f.name)
 	case f.oneof != nil:
@@ -870,30 +873,40 @@ func (w *rustWriter) decode(m *message, f *field, place string) (string, error) 
 // an interned class by hand, since its value carries the connection the mod
 // saw it in.
 func (w *rustWriter) writeClass(c *class) error {
+	key := c.keyed()
 	if !c.interned {
-		typ, ok := rustKeys[c.goType]
+		typ, ok := rustKeys[key.goType]
 		if !ok {
-			return fmt.Errorf("the class %s has a key of type %s", c.name, c.goType)
+			return fmt.Errorf("the class %s has a key of type %s", c.name, key.goType)
 		}
 		w.doc(0, c.doc)
 		w.line(0, "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]")
 		w.line(0, "pub struct %s {", c.name)
-		w.doc(1, c.keyDoc)
-		w.line(1, "pub %s: %s,", rustIdent(snake(c.key)), typ)
+		w.doc(1, key.keyDoc)
+		w.line(1, "pub %s: %s,", rustIdent(snake(key.key)), typ)
 		w.line(0, "}")
 		w.line(0, "")
+		if c.parent != nil {
+			field := rustIdent(snake(key.key))
+			w.line(0, "impl From<%s> for %s {", c.name, c.parent.name)
+			w.line(1, "fn from(value: %s) -> Self {", c.name)
+			w.line(2, "Self { %s: value.%s }", field, field)
+			w.line(1, "}")
+			w.line(0, "}")
+			w.line(0, "")
+		}
 	}
 	w.line(0, "impl %s {", c.name)
 	first := true
 	for _, call := range w.b.calls {
-		if call.class != c {
+		if call.class != c && (c.parent == nil || call.class != c.parent) {
 			continue
 		}
 		if !first {
 			w.line(0, "")
 		}
 		first = false
-		if err := w.writeCall(call, 1); err != nil {
+		if err := w.writeCallFor(call, c, 1); err != nil {
 			return fmt.Errorf("%s: %w", call.method.name, err)
 		}
 	}
@@ -909,10 +922,11 @@ var rustKeys = map[string]string{"int32": "i32", "uint32": "u32"}
 // or a reference to one.
 func (c *class) rustRead(v string) string {
 	v = strings.TrimPrefix(v, "*")
+	key := c.keyed()
 	if c.interned {
-		return v + "." + rustIdent(snake(c.key)) + "()"
+		return v + "." + rustIdent(snake(key.key)) + "()"
 	}
-	return v + "." + rustIdent(snake(c.key))
+	return v + "." + rustIdent(snake(key.key))
 }
 
 // rustMake returns the expression that makes the value of class c with key.
@@ -920,7 +934,7 @@ func (c *class) rustMake(key string) string {
 	if c.interned {
 		return c.name + "::of(" + key + ")"
 	}
-	return fmt.Sprintf("%s { %s: %s }", c.name, rustIdent(snake(c.key)), key)
+	return fmt.Sprintf("%s { %s: %s }", c.name, rustIdent(snake(c.keyed().key)), key)
 }
 
 // rustKnown returns the expression that makes the value of the interned class
@@ -934,6 +948,12 @@ func (c *class) rustKnown(key string) string {
 // into the call and reads the result straight from the reply, so neither the
 // request nor the response is a type of the library.
 func (w *rustWriter) writeCall(c *call, depth int) error {
+	return w.writeCallFor(c, c.class, depth)
+}
+
+// writeCallFor writes c as a method of owner (which may be a child class of
+// c.class), or as a free function when owner is nil.
+func (w *rustWriter) writeCallFor(c *call, owner *class, depth int) error {
 	name := rustIdent(snake(c.name))
 	if renamed, ok := rustNames[c.method.name]; ok {
 		name = renamed
@@ -965,7 +985,9 @@ func (w *rustWriter) writeCall(c *call, depth int) error {
 	// Encode the receiver, then the options or each argument.
 	var encode []string
 	if c.receiver != nil {
-		encode = append(encode, w.encode(c.receiver, "self", true, false)...)
+		receiver := *c.receiver
+		receiver.class = owner
+		encode = append(encode, w.encode(&receiver, "self", true, false)...)
 	}
 	if c.options {
 		encode = append(encode, "options.encode(out);")
@@ -991,13 +1013,18 @@ func (w *rustWriter) writeCall(c *call, depth int) error {
 	}
 
 	// A call that answers nothing returns whether it succeeded.
+	keeps := owner != nil && owner.scenery
+	sender := "host::send"
+	if keeps {
+		sender = "host::send_keeping"
+	}
 	w.doc(depth, rename(c.method.doc, c.method.name, name))
 	if c.result == nil {
 		w.line(depth, "pub fn %s(%s) -> bool {", name, strings.Join(params, ", "))
 		if len(encode) == 0 {
-			w.line(depth+1, "host::send(%q, %s)", c.method.name, write)
+			w.line(depth+1, "%s(%q, %s)", sender, c.method.name, write)
 		} else {
-			w.line(depth+1, "host::send(%q, %s", c.method.name, write)
+			w.line(depth+1, "%s(%q, %s", sender, c.method.name, write)
 			w.lines(depth+2, encode)
 			w.line(depth+1, "})")
 		}
@@ -1054,9 +1081,16 @@ func (w *rustWriter) writeCall(c *call, depth int) error {
 	reader := "host::call"
 	if c.method.readOnly {
 		reader = "host::read"
+	} else if keeps {
+		reader = "host::call_keeping"
 	}
 	w.line(depth, "pub fn %s(%s) -> %s {", name, strings.Join(params, ", "), result)
-	w.line(depth+1, "%s(", reader)
+	prefix, suffix := "", ""
+	if c.readAs != nil {
+		prefix = fmt.Sprintf("host::field_read(%s, ", rustIdent(c.readAs.paramName()))
+		suffix = ")"
+	}
+	w.line(depth+1, "%s%s(", prefix, reader)
 	w.line(depth+2, "%q,", c.method.name)
 	if len(encode) == 0 {
 		w.line(depth+2, "%s,", write)
@@ -1075,7 +1109,7 @@ func (w *rustWriter) writeCall(c *call, depth int) error {
 	w.line(depth+3, "}")
 	w.line(depth+3, "Ok(result)")
 	w.line(depth+2, "},")
-	w.line(depth+1, ")%s", after)
+	w.line(depth+1, ")%s%s", after, suffix)
 	w.line(depth, "}")
 	return nil
 }
