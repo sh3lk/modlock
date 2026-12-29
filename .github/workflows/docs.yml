@@ -28,6 +28,9 @@ jobs:
         run: bun run typecheck
       - name: Build the site
         run: bun run build
+        env:
+          # GitHub Pages serves the site under the repository's name.
+          DOCS_BASE_PATH: /modlock
       - name: Check canonical URLs, the sitemap and robots.txt
         run: bun run check:site
       - uses: actions/upload-pages-artifact@v3
